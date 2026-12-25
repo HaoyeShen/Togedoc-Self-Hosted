@@ -66,7 +66,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-测试可用已安装的 Chrome 运行，设置 `PLAYWRIGHT_CHANNEL=chrome` 即可。跨端测试分别限制浏览器、Harness 和 Python 进程只能访问回环地址，验证注册、编辑器连接、文件回传与忘记服务器。独立构建 GUI 安装包请查看 [Harness 指南](harness/README.md)。
+测试可用已安装的 Chrome 运行，设置 `PLAYWRIGHT_CHANNEL=chrome` 即可。跨端测试分别限制浏览器、Harness 和 Python 进程只能访问回环地址，验证注册、站内安装包下载权限、个人云文档同步、两端实时互相编辑和忘记服务器。独立构建 GUI 安装包请查看 [Harness 指南](harness/README.md)。
 
 | 路径 | 内容 |
 | --- | --- |
