@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { packager } from '@electron/packager';
+import { diskImage } from '../scripts/disk-image.mjs';
 
 if (process.platform !== 'darwin') throw new Error('请在 macOS 上构建 .app。');
 
@@ -46,10 +47,7 @@ try {
       await mkdir(contents);
       execFileSync('/usr/bin/ditto', [app, join(contents, 'Togedoc Harness Community.app')]);
       await symlink('/Applications', join(contents, 'Applications'));
-      const image = join(staging, 'installer.dmg');
-      execFileSync('/usr/bin/hdiutil', ['create', '-volname', 'Togedoc Harness Community', '-fs', 'HFS+',
-        '-srcfolder', contents, '-format', 'UDZO', image], { stdio: 'inherit' });
-      execFileSync('/usr/bin/hdiutil', ['verify', image]);
+      const image = await diskImage(staging, contents);
       const installer = join(output, 'Togedoc-Harness-Community-' + version + '-macOS-universal.dmg');
       await rename(image, installer);
       console.log(installer);
