@@ -16,7 +16,7 @@ docker compose up -d --build --wait
 docker compose exec -T togedoc python -m python_server.manage invite
 ```
 
-Builds download dependencies. A complete portable installation can run offline. A server must run as a single process with its own persistent data directory. Stop it before backing up the entire directory and retain credentials separately. Never share the SQLite volume between replicas.
+The portable ZIP includes the prebuilt web UI and server source. Use Docker Compose or install Python 3.13 and the packages listed in python_server/requirements.lock. Builds need access to the dependencies. For an offline install, choose the archive named for the target operating system and CPU. A server must run as a single process with its own persistent data directory. Stop it before backing up the entire directory and retain credentials separately. Never share the SQLite volume between replicas.
 
 ## Organization access
 

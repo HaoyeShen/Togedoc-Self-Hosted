@@ -10,7 +10,9 @@
 
 ## 在自己的电脑上试用
 
-到发行页下载对应系统的 **Togedoc-Server** 离线包，核对校验值后解压。在解压目录打开终端。
+在[发行页](https://github.com/HaoyeShen/Togedoc-Self-Hosted/releases/latest)下载文件名包含自己系统和处理器架构的 **Togedoc-Server** 离线包。这四个包都已内置 Python 和依赖。核对校验值后解压，在解压目录打开终端。
+
+也可下载较小的 `portable.zip`，内含已构建的网页和服务端源码。首次部署时，请按[部署手册](docs/DEPLOYMENT.md#选择安装方式)准备 Docker 或 Python 3.13 和相关依赖。
 
 | 平台 | 启动服务 | 在另一个终端生成邀请码 |
 | --- | --- | --- |
