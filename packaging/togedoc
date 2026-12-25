@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+cd -P "$(dirname "$0")"
+exec ./python/bin/python3 -I -B launcher.py "$@"

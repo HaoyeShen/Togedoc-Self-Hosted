@@ -1,0 +1,176 @@
+name: Build a tagged release
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Check tag and versions
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
+          test "$GITHUB_REF_NAME" = "v$(node -p 'require("./harness/package.json").version')"
+      - run: 'python -m pip install --only-binary=:all: -r python_server/requirements.lock'
+      - run: npm ci --no-audit --no-fund && npm --prefix harness ci --no-audit --no-fund
+      - run: npm run build && npm --prefix harness run build:office
+      - run: python -m unittest discover -s tests -p 'test_*.py'
+      - run: npm test && npm --prefix harness test
+      - name: Test an isolated organization in the browser
+        env:
+          PLAYWRIGHT_CHANNEL: chrome
+        run: npm run test:e2e
+      - name: Verify the container without a network interface
+        run: |
+          docker build -t togedoc-test .
+          docker run --name isolated -d --network none --read-only --cap-drop ALL \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev --tmpfs /var/lib/togedoc:uid=10001,gid=10001,mode=0700 togedoc-test
+          for n in {1..30}; do
+            if docker exec isolated python -m python_server.healthcheck 2>/dev/null; then break; fi
+            sleep 1
+          done
+          docker exec isolated python -m python_server.healthcheck
+          docker exec isolated python -m python_server.manage invite > /dev/null
+          docker stop isolated
+
+  server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: npm ci --no-audit --no-fund && npm run build
+      - name: Build server distributions
+        run: |
+          for target in portable linux-x64 linux-arm64 macos-arm64 windows-x64; do
+            python scripts/package-server.py --target "$target"
+          done
+          tar -xf releases/*-linux-x64.tar.gz -C "$RUNNER_TEMP"
+          python scripts/check-install.py "$RUNNER_TEMP"/Togedoc-Server-*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server
+          path: releases/Togedoc-Server-*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  harness:
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [macos-15, windows-2025]
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm --prefix harness ci --no-audit --no-fund
+      - if: runner.os == 'macOS'
+        run: npm --prefix harness run package:mac
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:MAKENSIS = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          if (!(Test-Path $env:MAKENSIS)) { choco install nsis -y --no-progress }
+          if (!(Test-Path $env:MAKENSIS)) { throw 'NSIS unavailable' }
+          npm --prefix harness run package:windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installer = (Get-Item harness/dist/*-Windows-x64.exe).FullName
+          $install = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw 'Harness install failed' }
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\Togedoc Harness Community\Togedoc Harness Community.exe'
+          if (!(Test-Path $exe)) { throw 'Harness missing' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-${{ matrix.platform }}
+          path: |
+            harness/dist/Togedoc-Harness-*.exe
+            harness/dist/Togedoc-Harness-*.zip
+            harness/dist/Togedoc-Harness-*.dmg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  verify-install:
+    needs: server
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            target: windows-x64
+          - os: macos-15
+            target: macos-arm64
+          - os: ubuntu-24.04-arm
+            target: linux-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: server
+          path: releases
+      - name: Boot, pair, restart and update local policy
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p verify
+          python -c "import glob, os, shutil; shutil.unpack_archive(glob.glob('releases/*-' + os.environ['TARGET'] + '.*')[0], 'verify')"
+          python scripts/check-install.py verify/Togedoc-Server-*
+
+  publish:
+    needs: [check, server, harness, verify-install]
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Verify all eight expected assets and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd assets
+          test "$(find . -maxdepth 1 -type f -name 'Togedoc-*' | wc -l)" -eq 8
+          sha256sum Togedoc-* > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Togedoc Self-Hosted $GITHUB_REF_NAME" --notes-file ../docs/RELEASE-NOTES.md \
+            Togedoc-* SHA256SUMS

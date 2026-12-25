@@ -1,0 +1,6 @@
+.togedoc-edit-menu { position:fixed; z-index:2147483646; display:grid; width:210px; max-width:calc(100vw - 8px); max-height:calc(100dvh - 8px); overflow:auto; padding:5px; border:1px solid var(--line,var(--border,#d8e1db)); border-radius:10px; box-shadow:0 8px 30px #1727352e; background:white; color:var(--theme-text,#2e4839); font:14px/1.4 system-ui,sans-serif; }
+.togedoc-edit-menu > strong { padding:5px 8px 7px; font-size:12px; border-bottom:1px solid var(--line,var(--border,#dee6df)); }
+.togedoc-edit-menu > button { display:flex; justify-content:space-between; align-items:center; gap:12px; width:100%; border:0; border-radius:4px; background:transparent; color:inherit; font:inherit; padding:5px 8px; text-align:left; }
+.togedoc-edit-menu > button:disabled { opacity:.45; }
+.togedoc-edit-menu > button:enabled:hover,.togedoc-edit-menu > button.highlight { color:var(--green,#396344); background:var(--ui-selected,var(--selection,#ecf3ed)); }
+.togedoc-edit-menu kbd { font:12px system-ui,sans-serif; color:var(--theme-secondary,#62766a); }

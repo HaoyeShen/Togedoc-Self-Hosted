@@ -1,0 +1,16 @@
+# Copy to config.toml before editing. Environment variables take precedence.
+APP_ORIGIN = "http://127.0.0.1:5180"
+HOST = "127.0.0.1"
+PORT = 5180
+DATA_DIR = "./data"
+INITIAL_REGISTRATION = "invite"
+REGISTRATION_MODE = "local"
+TRUSTED_PROXIES = ""
+REGISTRATION_EMAIL_VERIFY = false
+
+# Optional. Use a restricted file readable only by the service account.
+# SMTP_HOST = "mail.example.org"
+# SMTP_FROM = "docs@example.org"
+# SMTP_PORT = 465
+# SMTP_USER = "docs"
+# SMTP_PASSWORD = ""

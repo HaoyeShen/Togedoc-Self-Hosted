@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fafbf8">
+  <title>Togedoc Harness Community</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/office.css">
+  <link rel="stylesheet" href="/appearance.css">
+  <script src="/appearance.js"></script>
+  <script src="/markdown-it.js" defer></script>
+  <script src="/app.js" type="module"></script>
+  <link rel="stylesheet" href="/text-menu.css">
+  <link rel="stylesheet" href="/control-surfaces.css">
+  <link rel="stylesheet" href="/workspace-motion.css">
+  <script type="module" src="/button-hints.mjs"></script>
+  <script type="module" src="/text-menu.mjs"></script>
+</head>
+<body>
+  <div class="app-shell" id="app">
+    <aside class="sidebar" id="sidebar" aria-label="项目与会话导航">
+      <div class="brand">
+        <img src="/favicon.svg" alt="" width="35" height="35">
+        <div><strong>Togedoc<span class="brand-dot">.</span></strong><span>Harness</span></div>
+      </div>
+      <div class="project-section" id="project-section" hidden>
+        <label for="project-select" class="section-label">项目</label>
+        <div class="project-picker">
+          <span data-icon="folder"></span>
+          <select id="project-select" aria-describedby="project-path"></select>
+          <button type="button" class="icon-button small" id="add-project" title="选择项目文件夹" aria-label="选择项目文件夹" data-icon="folder-plus"></button>
+        </div>
+        <p id="project-path" hidden></p>
+      </div>
+      <nav class="project-nav" aria-label="文档导航">
+        <button type="button" class="new-file" id="new-file" title="新建文件（Ctrl / ⌘ + Alt + N）" aria-haspopup="dialog">
+          <span data-icon="plus"></span><span>新建文件</span>
+        </button>
+        <button type="button" id="all-files" class="document-nav active">
+          <span data-icon="folder"></span><span>全部文件</span>
+        </button>
+        <button type="button" id="team-space" class="document-nav">
+          <span data-icon="users"></span><span>团队空间</span>
+        </button>
+      </nav>
+      <div class="session-section">
+        <div class="session-section-head">
+          <div class="section-label">会话</div>
+          <button type="button" class="icon-button small" id="new-session" title="新建会话" aria-label="新建会话" data-icon="plus"></button>
+        </div>
+        <nav id="sessions" aria-label="会话列表"></nav>
+      </div>
+      <div class="sidebar-bottom">
+        <section class="cloud-storage" id="sidebar-cloud-storage" aria-label="我的云存储" hidden></section>
+        <button type="button" class="sidebar-settings" data-appearance><span class="palette-dot"></span><span>外观设置</span><span data-icon="chevron-right"></span></button>
+        <button type="button" class="sidebar-settings" data-config>
+          <span data-icon="settings"></span><span>API 配置</span><span data-icon="chevron-right"></span>
+        </button>
+        <div class="local-status"><span></span>本地工作区</div>
+      </div>
+    </aside>
+
+    <header class="workspace-header">
+      <div class="breadcrumbs">
+        <button type="button" class="nav-switch" id="sidebar-toggle" aria-label="收起侧栏" aria-expanded="true" aria-controls="sidebar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/><path class="nav-arrow" d="m16 9-3 3 3 3"/></svg>
+          <span class="nav-switch-label">收起侧栏</span>
+        </button>
+        <span class="workspace-label">工作台</span>
+        <span data-icon="chevron-right" class="breadcrumb-chevron"></span>
+        <strong id="workspace-title">文档</strong>
+      </div>
+      <div class="workspace-actions">
+        <label class="file-search integrated-search">
+          <span data-icon="search"></span>
+          <input type="search" id="file-search" aria-label="搜索文件" placeholder="搜索文件…" autocomplete="off">
+        </label>
+        <button type="button" class="connection-status" id="connection-status" data-config>
+          <span class="status-dot"></span><span id="connection-text">API 未配置</span>
+        </button>
+        <button type="button" class="icon-button appearance-shortcut" data-appearance title="页面配色" aria-label="页面配色"><span class="palette-dot"></span></button>
+        <div class="header-divider"></div>
+        <button type="button" class="icon-button" id="inspector-toggle" title="运行设置和请求日志" aria-label="运行设置和请求日志" aria-controls="inspector" aria-expanded="false" data-icon="panel-right"></button>
+      </div>
+    </header>
+
+    <main class="office-main" id="office-workspace" aria-label="文档工作区" aria-busy="true">
+      <div class="office-load" id="office-load" role="status">正在打开文档工作区…</div>
+    </main>
+
+    <section class="chat-dock" aria-label="对话">
+      <div class="chat-dock-head">
+        <button type="button" class="chat-toggle" id="chat-toggle" aria-expanded="false" aria-controls="workspace-scroll">
+          <span data-icon="chat"></span><strong id="session-title">新会话</strong>
+          <span class="chat-toggle-arrow" data-icon="chevron-up"></span>
+        </button>
+        <button type="button" class="chat-document" id="chat-document" aria-pressed="true" hidden>
+          <span data-icon="pen"></span><span id="chat-document-name">Agent 可编辑</span>
+        </button>
+        <span id="chat-activity" role="status"></span>
+      </div>
+      <div class="workspace-scroll" id="workspace-scroll" hidden>
+        <section class="chat-empty" id="empty-state">
+          <h2>新会话</h2>
+          <div class="chat-starters" aria-label="示例提示词">
+            <button type="button" data-starter="code"><span data-icon="code"></span>代码审查</button>
+            <button type="button" data-starter="write"><span data-icon="pen"></span>文本润色</button>
+            <button type="button" data-starter="learn"><span data-icon="bulb"></span>知识问答</button>
+          </div>
+        </section>
+        <section class="messages" id="messages" aria-label="消息记录" hidden></section>
+      </div>
+      <div class="composer-wrap">
+        <form class="composer" id="composer">
+          <label for="prompt" class="sr-only">消息</label>
+          <textarea id="prompt" placeholder="在当前项目中提问…" rows="1" maxlength="200000"></textarea>
+          <div class="composer-bar">
+            <button type="button" class="composer-model" data-config title="配置 API 和模型">
+              <span data-icon="box"></span><span id="composer-model">选择模型</span><span data-icon="chevron-down"></span>
+            </button>
+            <button type="submit" class="send-button" id="send-button" title="发送消息" aria-label="发送消息" data-icon="arrow-up" disabled></button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <aside class="inspector" id="inspector" aria-label="运行设置和请求日志">
+      <div class="inspector-tabs" role="tablist" aria-label="右侧面板">
+        <button type="button" role="tab" id="settings-tab" data-tab="settings" aria-selected="true" aria-controls="settings-panel">
+          <span data-icon="sliders"></span>运行设置
+        </button>
+        <button type="button" role="tab" id="logs-tab" data-tab="logs" aria-selected="false" aria-controls="logs-panel" tabindex="-1">
+          <span data-icon="activity"></span>请求日志<span class="log-count" id="log-count" hidden></span>
+        </button>
+      </div>
+      <div class="inspector-body" id="settings-panel" role="tabpanel" aria-labelledby="settings-tab">
+        <section class="inspector-section">
+          <h2>模型接入</h2>
+          <button type="button" class="provider-card" data-config>
+            <span class="provider-icon" data-icon="plug"></span>
+            <span class="provider-info"><strong id="provider-name">OpenAI 兼容</strong><small id="provider-detail">配置 API 地址和模型</small></span>
+            <span data-icon="chevron-right" class="provider-chevron"></span>
+          </button>
+        </section>
+        <section class="inspector-section" id="system-section">
+          <h2><label for="system-prompt">系统提示词</label><span>可选</span></h2>
+          <textarea id="system-prompt" rows="4" maxlength="50000" placeholder="定义模型的角色和行为…"></textarea>
+        </section>
+        <section class="inspector-section generation-section">
+          <h2>生成参数<button type="button" class="icon-button reset-button" id="reset" title="重置生成参数" aria-label="重置生成参数" data-icon="reset"></button></h2>
+          <div class="setting" id="temperature-row">
+            <div class="setting-head">
+              <label for="temperature">Temperature</label>
+              <button type="button" id="temperature-default" class="value-chip" title="使用模型默认温度">默认</button>
+            </div>
+            <input type="range" id="temperature" min="0" max="2" step="0.1" value="0.7">
+            <div class="range-labels"><span>更稳定</span><span>更随机</span></div>
+          </div>
+          <div class="parameter-grid">
+            <div class="setting" id="max-tokens-row">
+              <label for="max-tokens">Max Tokens</label>
+              <input type="number" id="max-tokens" min="1" max="1000000" step="1" placeholder="自动">
+            </div>
+            <div class="setting">
+              <label for="timeout">超时（秒）</label>
+              <input type="number" id="timeout" min="1" max="600" step="1" value="90">
+            </div>
+          </div>
+          <label class="stream-row" id="stream-section">
+            <span><strong>流式输出</strong><small>接收并逐步显示响应</small></span>
+            <input type="checkbox" id="stream" role="switch" checked>
+            <span class="switch" aria-hidden="true"></span>
+          </label>
+        </section>
+        <section class="inspector-section thinking-section">
+          <h2>思考过程</h2>
+          <label class="stream-row">
+            <span><strong>默认折叠</strong><small>可在每条回复中展开查看</small></span>
+            <input type="checkbox" id="collapse-thinking" role="switch" checked>
+            <span class="switch" aria-hidden="true"></span>
+          </label>
+          <div class="setting thinking-mode" id="thinking-mode-row" hidden>
+            <label for="thinking-mode">Anthropic 思考模式</label>
+            <select id="thinking-mode">
+              <option value="default">服务默认</option>
+              <option value="adaptive">自适应（需模型支持）</option>
+            </select>
+          </div>
+        </section>
+      </div>
+      <div class="inspector-body" id="logs-panel" role="tabpanel" aria-labelledby="logs-tab" hidden>
+        <div id="logs"></div>
+      </div>
+    </aside>
+  </div>
+
+  <dialog id="appearance-dialog" aria-labelledby="appearance-heading">
+    <header class="dialog-header"><h2 id="appearance-heading">外观设置</h2><button type="button" class="icon-button" aria-label="关闭外观设置" data-icon="x"></button></header>
+    <fieldset class="harness-theme-picker palette-options">
+      <legend class="graphic-legend">页面配色</legend>
+      <label class="theme-choice"><input type="radio" name="page-theme" value="green" aria-label="默认绿" data-tip="切换到默认绿配色"><span class="theme-swatch green" aria-hidden="true"></span></label>
+      <label class="theme-choice"><input type="radio" name="page-theme" value="blue" aria-label="蓝白" data-tip="切换到蓝白配色"><span class="theme-swatch blue" aria-hidden="true"></span></label>
+      <label class="theme-choice"><input type="radio" name="page-theme" value="dark" aria-label="深色" data-tip="切换到深色配色"><span class="theme-swatch dark" aria-hidden="true"></span></label>
+      <label class="theme-choice"><input type="radio" name="page-theme" value="custom" aria-label="自定义" data-tip="自定义页面配色"><span class="theme-swatch custom" aria-hidden="true"></span></label>
+    </fieldset>
+    <div id="custom-palette" hidden><div><label for="theme-accent">强调色</label><span><input id="theme-accent" type="color"><input data-hex="accent" aria-label="强调色色值" type="text" maxlength="7" spellcheck="false" placeholder="#RRGGBB"></span></div><div><label for="theme-canvas">背景色</label><span><input id="theme-canvas" type="color"><input data-hex="canvas" aria-label="背景色色值" type="text" maxlength="7" spellcheck="false" placeholder="#RRGGBB"></span></div></div>
+  </dialog>
+
+  <dialog id="config-dialog" aria-labelledby="config-title">
+    <form id="config-form">
+      <header class="dialog-header">
+        <span class="provider-icon" data-icon="plug"></span>
+        <div><h2 id="config-title">API 配置</h2><p>连接你的模型服务</p></div>
+        <button type="button" class="icon-button" data-close title="关闭" aria-label="关闭" data-icon="x"></button>
+      </header>
+      <div class="dialog-body">
+        <div class="field">
+          <label for="config-provider">接口协议</label>
+          <select id="config-provider">
+            <option value="openai">OpenAI 兼容 · Chat Completions</option>
+            <option value="anthropic">Anthropic · Messages</option>
+            <option value="custom">自定义 JSON · HTTP POST</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="config-url" id="url-label">API 地址或本机端口</label>
+          <input type="text" id="config-url" placeholder="例如 11434 或 https://api.example.com/v1" spellcheck="false" autocomplete="off" required maxlength="4096">
+          <small id="url-help"></small>
+        </div>
+        <div class="field">
+          <label for="config-key">API Key <span>可选</span></label>
+          <div class="password-field">
+            <input type="password" id="config-key" placeholder="输入 API Key" spellcheck="false" autocomplete="off" maxlength="4096">
+            <button type="button" id="show-key" class="icon-button" title="显示 API Key" aria-label="显示 API Key" data-icon="eye"></button>
+          </div>
+          <small>密钥只保留在当前页面内存中。</small>
+        </div>
+        <div class="field">
+          <label for="config-model">模型 <span id="model-optional" hidden>可选</span></label>
+          <div class="model-picker">
+            <select id="config-model" aria-describedby="model-status"></select>
+            <button type="button" class="icon-button" id="refresh-models" title="刷新模型列表" aria-label="刷新模型列表" data-icon="reset"></button>
+          </div>
+          <small id="model-status" role="status"></small>
+          <button type="button" class="manual-model-button" id="manual-model-button" aria-expanded="false" aria-controls="manual-model">手动输入模型 ID</button>
+          <input type="text" id="manual-model" aria-label="手动输入模型 ID" placeholder="输入服务商提供的模型 ID" spellcheck="false" autocomplete="off" maxlength="256" hidden>
+        </div>
+        <div class="field" id="openai-fields">
+          <label for="config-token-param">输出上限参数</label>
+          <select id="config-token-param">
+            <option value="max_tokens">max_tokens</option>
+            <option value="max_completion_tokens">max_completion_tokens</option>
+          </select>
+          <label class="checkbox-label" for="config-include-usage">
+            <input type="checkbox" id="config-include-usage">请求流式 Token 统计
+          </label>
+        </div>
+        <div id="custom-fields" hidden>
+          <div class="field">
+            <label for="config-models-path">模型列表地址 <span>可选</span></label>
+            <input type="text" id="config-models-path" placeholder="例如 /v1/models" spellcheck="false" maxlength="4096">
+            <small>填写同一服务的 GET 路径。留空时自动尝试常用路径。</small>
+          </div>
+          <div class="field">
+            <label for="config-template">请求体模板（JSON）</label>
+            <textarea id="config-template" rows="5" spellcheck="false" maxlength="100000"></textarea>
+            <small>变量可用 <code>{{model}}</code>、<code>{{prompt}}</code>、<code>{{messages}}</code>、<code>{{system}}</code>。</small>
+          </div>
+          <div class="field">
+            <label for="config-response">响应路径</label>
+            <input type="text" id="config-response" placeholder="例如 data.answer 或 choices.0.message.content" spellcheck="false" maxlength="512">
+            <small>用点号分隔字段和数组索引。留空读取整个 JSON。</small>
+          </div>
+          <div class="field">
+            <label for="config-thinking-path">思考内容路径 <span>可选</span></label>
+            <input type="text" id="config-thinking-path" placeholder="例如 data.reasoning" spellcheck="false" maxlength="512">
+          </div>
+        </div>
+        <div id="config-result" class="config-result" role="status" hidden></div>
+      </div>
+      <footer class="dialog-footer">
+        <button type="button" class="secondary-button" id="test-connection"><span data-icon="activity"></span>测试连接</button>
+        <button type="submit" class="primary-button">保存配置</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="new-file-dialog" aria-labelledby="new-file-title">
+    <header class="dialog-header">
+      <span class="provider-icon" data-icon="file-text"></span>
+      <div><h2 id="new-file-title">新建文件</h2></div>
+      <button type="button" class="icon-button" id="close-new-file" aria-label="关闭新建文件" data-icon="x"></button>
+    </header>
+    <div class="office-new-options" id="new-file-options"></div>
+  </dialog>
+
+  <dialog id="generate-office-dialog" aria-labelledby="generate-office-title">
+    <form>
+      <header class="dialog-header">
+        <span class="provider-icon" data-icon="harness"></span>
+        <div><h2 id="generate-office-title">AI 生成文档</h2><p>生成后可直接在工作区编辑。</p></div>
+      </header>
+      <div class="dialog-body">
+        <div class="field">
+          <label for="generate-office-format">文件类型</label>
+          <select id="generate-office-format"></select>
+        </div>
+        <div class="field">
+          <label for="generate-office-prompt">生成要求</label>
+          <textarea id="generate-office-prompt" rows="5" maxlength="30000" required placeholder="描述主题、受众、内容和需要的格式。"></textarea>
+        </div>
+        <div id="generate-office-status" class="config-result" role="status" hidden></div>
+      </div>
+      <footer class="dialog-footer">
+        <button type="button" id="generate-office-close" class="secondary-button">取消</button>
+        <button type="submit" id="generate-office-submit" class="primary-button">开始生成</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

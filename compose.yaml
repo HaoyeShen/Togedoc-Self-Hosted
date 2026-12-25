@@ -1,0 +1,31 @@
+services:
+  togedoc:
+    build: .
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 45s
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${HOST_PORT:-5180}:5180"
+    environment:
+      APP_ORIGIN: "${APP_ORIGIN:-http://127.0.0.1:5180}"
+      REGISTRATION_MODE: "${REGISTRATION_MODE:-local}"
+      INITIAL_REGISTRATION: "${INITIAL_REGISTRATION:-invite}"
+      TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
+      REGISTRATION_EMAIL_VERIFY: "${REGISTRATION_EMAIL_VERIFY:-false}"
+      SMTP_HOST: "${SMTP_HOST:-}"
+      SMTP_PORT: "${SMTP_PORT:-465}"
+      SMTP_FROM: "${SMTP_FROM:-}"
+      SMTP_USER: "${SMTP_USER:-}"
+      SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
+    volumes:
+      - togedoc-data:/var/lib/togedoc
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=256m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  togedoc-data:

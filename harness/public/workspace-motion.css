@@ -1,0 +1,113 @@
+/* The sidebar control stays in the workspace header when navigation is collapsed. */
+button.nav-switch {
+  display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px;
+  min-height: 36px; padding: 0 10px; box-sizing: border-box;
+  border: 1px solid var(--palette-border); border-radius: 8px;
+  background: var(--palette-surface); color: var(--palette-link);
+  font: 600 13px/1.2 system-ui, sans-serif; white-space: nowrap; cursor: pointer;
+}
+button.nav-switch:hover { background: var(--palette-selected); }
+button.nav-switch:focus-visible { outline: 2px solid var(--palette-link); outline-offset: 2px; }
+.nav-switch svg { display: block; flex: none; width: 19px; height: 19px; }
+.nav-switch .nav-arrow { transform-origin: 15px 12px; }
+.nav-switch[aria-expanded=false] .nav-arrow { transform: scaleX(-1); }
+@media (max-width: 600px) {
+  button.nav-switch { min-height: 42px; min-width: 42px; padding: 0 6px; gap: 4px; }
+  .nav-switch-label { display: none; }
+  .nav-switch::after { content: "侧栏"; }
+}
+@media (max-width: 380px) {
+  .nav-switch::after { content: none; }
+}
+
+/* One selection marker travels between the two editing modes. */
+.mode-options {
+  --mode-size: 36px;
+  display: inline-flex; align-items: center; gap: 4px; position: relative; isolation: isolate;
+}
+.mode-options::before {
+  content: ""; position: absolute; z-index: -1; inset-inline-start: 0; inset-block: 0;
+  width: var(--mode-size); border-radius: 7px; background: var(--palette-selected); pointer-events: none;
+}
+.mode-options:has(> :last-child[aria-pressed=true])::before {
+  transform: translateX(calc(var(--mode-size) + 4px));
+}
+[data-theme] .mode-options button.editor-symbol { width: var(--mode-size); }
+[data-theme] .mode-options button.editor-symbol[aria-pressed=true] { background: transparent; color: var(--palette-link); }
+@media (pointer: coarse) { .mode-options { --mode-size: 44px; } }
+
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    --motion-ease: cubic-bezier(.2,.75,.25,1);
+    --motion-fast: 140ms;
+    --motion-panel: 190ms;
+  }
+
+  @keyframes workspace-fade { from { opacity: 0; } }
+  @keyframes workspace-appear {
+    from { opacity: 0; translate: 0 5px; }
+    to { opacity: 1; translate: 0 0; }
+  }
+  @keyframes workspace-check {
+    from { opacity: 0; scale: .72; }
+    to { opacity: 1; scale: 1; }
+  }
+
+  /* Fixed context menus are measured at the pointer, so their bounds never animate. */
+  :is(.file-menu,.togedoc-edit-menu,.office-context-menu,.sheet-context-menu,#togedoc-button-hint) {
+    animation: workspace-fade var(--motion-fast) ease-out;
+  }
+  :is(.team-dropdown,.toast,dialog[open],.doc-agent) {
+    animation: workspace-appear var(--motion-panel) var(--motion-ease);
+  }
+  dialog[open]::backdrop, .sidebar-scrim { animation: workspace-fade var(--motion-fast) ease-out; }
+
+  .mode-options::before { transition: transform var(--motion-panel) var(--motion-ease); }
+  .theme-choice:has(:checked)::after { animation: workspace-check var(--motion-fast) ease-out; }
+  :is(.nav-switch,.editor-symbol) svg, .theme-choice .theme-swatch {
+    transition: scale var(--motion-fast) var(--motion-ease);
+  }
+  :is(.nav-switch,.editor-symbol):active svg, .theme-choice:active .theme-swatch { scale: .9; }
+
+  .integrated-search { position: relative; }
+  .integrated-search::after {
+    content: ""; position: absolute; height: 2px; bottom: -1px; inset-inline: 0;
+    background: var(--palette-link); pointer-events: none; transform: scaleX(0); transform-origin: left;
+    transition: transform var(--motion-panel) var(--motion-ease);
+  }
+  [data-theme] .integrated-search:focus-within { border-bottom-color: var(--palette-border); box-shadow: none; }
+  .integrated-search:focus-within::after { transform: scaleX(1); }
+
+  .workspace > .main { transition: margin-left var(--motion-panel) var(--motion-ease), width var(--motion-panel) var(--motion-ease); }
+  .workspace > .sidebar, #app > .sidebar {
+    transition: transform var(--motion-panel) var(--motion-ease), visibility 0s;
+  }
+  .workspace.nav-hidden > .sidebar, .workspace > .sidebar[inert], #app > .sidebar[inert] {
+    visibility: hidden; pointer-events: none;
+    transition: transform var(--motion-panel) var(--motion-ease), visibility 0s var(--motion-panel);
+  }
+  .workspace.nav-hidden > .sidebar, #app.sidebar-collapsed > .sidebar {
+    display: flex; transform: translateX(-100%);
+  }
+
+  @media (min-width: 761px) {
+    #app { transition: grid-template-columns var(--motion-panel) var(--motion-ease); }
+    #app > .sidebar { width: var(--sidebar-width); }
+  }
+  @media (max-width: 760px) {
+    #app:not(.sidebar-open) > .sidebar { display: flex; transform: translateX(-100%); }
+  }
+  @media (hover: hover) and (pointer: fine) {
+    :is(.create-card,.office-create-card,.team-create-tile) :is(.file-icon,.office-format,.team-format),
+    :is(.file-card,.office-file-row,.team-file) :is(.file-icon,.office-format,.team-format) {
+      transition: translate var(--motion-fast) var(--motion-ease);
+    }
+    :is(.create-card,.office-create-card,.team-create-tile,.file-card,.office-file-row,.team-file):hover :is(.file-icon,.office-format,.team-format) {
+      translate: 0 -2px;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
