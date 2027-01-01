@@ -84,7 +84,7 @@ export function defaults(type: string, template = false): any {
           subtitle: template
             ? "TOGETHER, WE CREATE.\n团队项目提案 · 2026"
             : "点击编辑副标题",
-          color: "#e8eee4",
+          color: "#eef4ff",
           layout: "cover",
         },
         ...(template
@@ -108,7 +108,7 @@ export function defaults(type: string, template = false): any {
           label: template ? "一个好想法" : "中心主题",
           x: 0,
           y: 160,
-          color: "#47785d",
+          color: "#2563eb",
           parent: null,
         },
         ...(template

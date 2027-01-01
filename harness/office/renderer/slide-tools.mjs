@@ -44,7 +44,7 @@ export function slideDesign(host, getDeck, current, redraw) {
     const name = field('input', '母版名称', previous.name ?? '默认母版');
     const font = selectField('统一字体', slideFonts.map(font => [font, font]), previous.font ?? slideFonts[0]);
     const fill = field('input', '母版背景'); fill.type = 'color'; fill.value = validColor(previous.background);
-    const accent = field('input', '母版强调色'); accent.type = 'color'; accent.value = validColor(previous.accent, '#74a284');
+    const accent = field('input', '母版强调色'); accent.type = 'color'; accent.value = validColor(previous.accent, '#5788dd');
     const header = field('input', '幻灯片页眉', previous.header ?? '');
     const footer = field('input', '幻灯片页脚', previous.footer ?? '');
     for (const input of [header, footer, name]) input.maxLength = 100;

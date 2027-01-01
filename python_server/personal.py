@@ -1,4 +1,5 @@
 """Personal cloud replicas are isolated from team files and collaboration rooms."""
+import asyncio
 import base64
 import binascii
 import json
@@ -6,6 +7,7 @@ import re
 from aiohttp import web
 from pycrdt import Doc, Map
 from .db import now
+from .keys import USER_KEY
 
 LIMIT = 16 * 1024 * 1024
 VECTOR_LIMIT = 65536
@@ -13,7 +15,7 @@ MAX_UPDATE_B64 = 4 * ((LIMIT + 2) // 3)
 MAX_VECTOR_B64 = 4 * ((VECTOR_LIMIT + 2) // 3)
 MAX_POST_BODY = MAX_UPDATE_B64 + MAX_VECTOR_B64 + 65536
 MAX_DELETE_BODY = 8192
-MAX_RETRIES = 3
+MAX_RETRIES = 5
 KINDS = ('word', 'sheet', 'slide', 'mind', 'board', 'python')
 
 
@@ -80,18 +82,18 @@ def register(app, service):
             _fail(service, 401, '请重新登录')
 
     async def listing(req):
-        owner, team = req['user']['id'], req.match_info['team']
+        owner, team = req[USER_KEY]['id'], req.match_info['team']
         service.member(team, owner)
         return web.json_response(db.all('SELECT id,kind,name,trashed,updated,revision,parent FROM replicas WHERE owner=? AND team=? AND state IS NOT NULL',(owner,team)))
 
     async def info(req):
-        row = db.one('SELECT id,team,kind,name,trashed,updated,revision,parent FROM replicas WHERE owner=? AND id=? AND state IS NOT NULL',(req['user']['id'],req.match_info['id']))
+        row = db.one('SELECT id,team,kind,name,trashed,updated,revision,parent FROM replicas WHERE owner=? AND id=? AND state IS NOT NULL',(req[USER_KEY]['id'],req.match_info['id']))
         if not row: _fail(service, 404, '云端文档不存在')
-        service.member(row['team'],req['user']['id'])
+        service.member(row['team'],req[USER_KEY]['id'])
         return web.json_response(row)
 
     async def exchange(req):
-        owner, key = req['user']['id'], req.match_info['id']
+        owner, key = req[USER_KEY]['id'], req.match_info['id']
         if not re.fullmatch(r'personal-[a-f0-9-]{36}', key): _fail(service, 400, '文档标识无效')
         payload = await _read_payload(req, service, MAX_DELETE_BODY if req.method == 'DELETE' else MAX_POST_BODY)
         check_session(req, owner)
@@ -104,10 +106,13 @@ def register(app, service):
             with db.transaction():
                 check_session(req, owner)
                 service.member(team, owner)
-                row = db.one('SELECT * FROM replicas WHERE owner=? AND id=?', (owner, key))
+                row = db.one(
+                    'SELECT team,kind,trashed,state IS NOT NULL AS has_state FROM replicas WHERE owner=? AND id=?',
+                    (owner, key),
+                )
                 if row and (row['team'] != team or row['kind'] != kind):
                     _fail(service, 403, '云端文档类型或团队不匹配')
-                if row and row['state'] is None:
+                if row and not row['has_state']:
                     return web.json_response({'removed': True})
                 if not row or not row['trashed']:
                     _fail(service, 409, '请先移入回收站')
@@ -123,8 +128,10 @@ def register(app, service):
         update = _decode_b64(service, payload.get('update', ''), MAX_UPDATE_B64, LIMIT, '同步数据')
         vector = _decode_b64(service, payload.get('vector', 'AA=='), MAX_VECTOR_B64, VECTOR_LIMIT, '状态向量')
 
-        for _ in range(MAX_RETRIES):
-            snapshot = db.one('SELECT * FROM replicas WHERE owner=? AND id=?', (owner, key))
+        for attempt in range(MAX_RETRIES):
+            if attempt > 0:
+                await asyncio.sleep(0.02 * attempt)
+            snapshot = db.one('SELECT team,kind,state,revision FROM replicas WHERE owner=? AND id=?', (owner, key))
             if snapshot and (snapshot['team'] != team or snapshot['kind'] != kind):
                 _fail(service, 403, '云端文档类型或团队不匹配')
             if snapshot and snapshot['state'] is None:
@@ -132,40 +139,50 @@ def register(app, service):
             if not snapshot and not update:
                 _fail(service, 404, '云端文档不存在')
 
-            doc = Doc()
-            if snapshot:
-                doc.apply_update(snapshot['state'])
-            if update:
+            def _merge_crdt(prior_state):
+                doc = Doc()
+                if prior_state:
+                    doc.apply_update(prior_state)
+                if update:
+                    try:
+                        doc.apply_update(update)
+                    except (ValueError, RuntimeError):
+                        return ('error', 400, '同步更新数据无效')
                 try:
-                    doc.apply_update(update)
+                    delta = doc.get_update(vector)
                 except (ValueError, RuntimeError):
-                    _fail(service, 400, '同步更新数据无效')
-            try:
-                delta = doc.get_update(vector)
-            except (ValueError, RuntimeError):
-                _fail(service, 400, '状态向量无效')
-            state = doc.get_update()
-            if len(state) > LIMIT:
-                _fail(service, 413, '云端文档超过 16 MB 上限')
-            meta = doc.get('file-meta', type=Map)
-            name = meta.get('name')
-            if not isinstance(name, str) or not 0 < len(name) <= 120:
-                _fail(service, 400, '文档名称无效')
-            parent = meta.get('parent')
-            if parent is not None and (not isinstance(parent, str) or len(parent) > 120 or '\0' in parent):
-                _fail(service, 400, '父目录标识无效')
-            trashed = int(bool(meta.get('deleted')))
+                    return ('error', 400, '状态向量无效')
+                state = doc.get_update()
+                if len(state) > LIMIT:
+                    return ('error', 413, '云端文档超过 16 MB 上限')
+                meta = doc.get('file-meta', type=Map)
+                name = meta.get('name')
+                if not isinstance(name, str) or not 0 < len(name) <= 120:
+                    return ('error', 400, '文档名称无效')
+                parent = meta.get('parent')
+                if parent is not None and (not isinstance(parent, str) or len(parent) > 120 or '\0' in parent):
+                    return ('error', 400, '父目录标识无效')
+                trashed = int(bool(meta.get('deleted')))
+                state_vector = doc.get_state()
+                return ('ok', delta, state, name, parent, trashed, state_vector)
+
+            merged = await asyncio.to_thread(_merge_crdt, snapshot['state'] if snapshot else None)
+            if merged[0] == 'error':
+                _fail(service, merged[1], merged[2])
+            _, delta, state, name, parent, trashed, state_vector = merged
             needs_write = not snapshot or (bool(update) and state != snapshot['state'])
             next_revision = (snapshot['revision'] if snapshot else 0) + (1 if needs_write else 0)
-            state_vector = doc.get_state()
 
             with db.transaction():
                 check_session(req, owner)
                 service.member(team, owner)
-                current = db.one('SELECT * FROM replicas WHERE owner=? AND id=?', (owner, key))
+                current = db.one(
+                    'SELECT team,kind,revision,state IS NOT NULL AS has_state FROM replicas WHERE owner=? AND id=?',
+                    (owner, key),
+                )
                 if current and (current['team'] != team or current['kind'] != kind):
                     _fail(service, 403, '云端文档类型或团队不匹配')
-                if current and current['state'] is None:
+                if current and not current['has_state']:
                     return web.json_response({'removed': True})
                 if (current is None) != (snapshot is None) or (current and current['revision'] != snapshot['revision']):
                     continue
@@ -184,11 +201,11 @@ def register(app, service):
                         )
                         if cursor.rowcount != 1:
                             continue
-                return web.json_response(dict(
-                    update=base64.b64encode(delta).decode(),
-                    revision=next_revision,
-                    vector=base64.b64encode(state_vector).decode(),
-                ))
+            return web.json_response(dict(
+                update=base64.b64encode(delta).decode(),
+                revision=next_revision,
+                vector=base64.b64encode(state_vector).decode(),
+            ))
         _fail(service, 409, '云端文档正在被其他设备同时写入，请重试')
 
     app.router.add_get('/api/personal/team/{team}',listing)

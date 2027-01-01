@@ -8,6 +8,8 @@ import { officeLink, validColor } from '../model.mjs';
 import { wordPageSettings, wordPaperSizes, wordThemes, wordNoteRules } from '../word-pages.mjs';
 import { wordLayoutTools, wordReferenceTools, wordReviewTools, wordTracking, wordViews } from './word-tools.mjs';
 
+const FONT_SIZES = [9, 10, 11, 12, 14, 16, 18, 22, 28, 36, 48];
+
 export function wordEditor(host, file, save, toast, context, sharedDoc) {
   const tools = el('div', 'office-editor-toolbar');
   const paper = el('div', 'word-paper');
@@ -16,25 +18,52 @@ export function wordEditor(host, file, save, toast, context, sharedDoc) {
   const overlay = el('div', 'word-page-watermark');
   overlay.setAttribute('aria-hidden', 'true');
   const wrap = el('div', 'word-scroll');
+  const statusBar = el('div', 'word-statusbar');
+  const statusStats = el('span', 'word-statusbar-stats', '0 字 · 0 词 · 1 段 · 预计阅读 1 分钟');
+  const statusZoom = el('span', 'word-statusbar-zoom', '缩放 100%');
+  statusBar.append(statusStats, statusZoom);
   let lastPage;
+  let formatPaintMarks = null;
+  let focusMode = false;
   wrap.append(paper);
-  host.append(tools, wrap);
+  host.append(tools, wrap, statusBar);
   const editor = new Editor({
     element: paper,
     injectCSS: false,
     extensions: sharedDoc ? [...wordExtensions.map(ext => ext.name === 'starterKit' ? ext.configure({ undoRedo:false }) : ext),
       Collaboration.configure({ document:sharedDoc })] : wordExtensions,
     ...(sharedDoc ? {} : { content:file.content }),
-    editorProps: { attributes: { 'aria-label': 'Word 正文', role: 'textbox', 'aria-multiline': 'true', spellcheck: 'false' } },
+    editorProps: { attributes: { 'aria-label': 'Word 正文', tabindex: '0', role: 'textbox', 'aria-multiline': 'true', spellcheck: 'false' } },
     onUpdate: ({editor: changedEditor}) => {
       file.content = { ...file.content, ...changedEditor.getJSON() };
       save();
+      updateWordStats();
     },
   });
   paper.addEventListener('keydown',event=>{
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && !event.isComposing && event.key.toLowerCase()==='f') {
       event.preventDefault();findReplace();
     }
+  });
+  paper.addEventListener('mouseup', () => {
+    if (!formatPaintMarks || editor.state.selection.empty || file.content.review?.locked) return;
+    const saved = formatPaintMarks;
+    formatPaintMarks = null;
+    formatPainterBtn.setAttribute('aria-pressed', 'false');
+    paper.classList.remove('word-format-painter-active');
+    let chain = editor.chain().focus().unsetAllMarks();
+    if (saved.bold) chain = chain.setBold();
+    if (saved.italic) chain = chain.setItalic();
+    if (saved.underline) chain = chain.setUnderline();
+    if (saved.strike) chain = chain.setStrike();
+    if (saved.superscript) chain = chain.setMark('superscript');
+    if (saved.subscript) chain = chain.setMark('subscript');
+    if (saved.color) chain = chain.setColor(saved.color);
+    if (saved.backgroundColor) chain = chain.setBackgroundColor(saved.backgroundColor);
+    if (saved.fontSize) chain = chain.setFontSize(saved.fontSize);
+    if (saved.fontFamily) chain = chain.setFontFamily(saved.fontFamily);
+    chain.run();
+    toast('已应用格式刷样式。');
   });
   contextActions(editor.view.dom, () => {
     if (!editor.isEditable || file.content.review?.locked || editor.isDestroyed) return {};
@@ -64,7 +93,61 @@ export function wordEditor(host, file, save, toast, context, sharedDoc) {
   ].map(([name, label, command, mark]) => ({
     control: iconAction(name, label, () => editor.chain().focus()[command]().run()), mark,
   }));
-  const size = iconSelect('text-size', '字号', [['', '默认字号'], ...[9, 10, 11, 12, 14, 16, 18, 22, 28, 36, 48].map(n => [n + 'pt', n + ' 磅'])], '');
+  const size = iconSelect('text-size', '字号', [['', '默认字号'], ...FONT_SIZES.map(n => [n + 'pt', n + ' 磅'])], '');
+  function stepFontSize(delta) {
+    const curStr = editor.getAttributes('textStyle').fontSize || '12pt';
+    const cur = parseFloat(curStr) || 12;
+    let idx = FONT_SIZES.findIndex(n => n >= cur);
+    if (idx === -1) idx = FONT_SIZES.length - 1;
+    const next = FONT_SIZES[Math.max(0, Math.min(FONT_SIZES.length - 1, idx + delta))];
+    editor.chain().focus().setFontSize(next + 'pt').run();
+  }
+  const sizeDownBtn = action('A-', () => stepFontSize(-1), 'office-button office-step-btn');
+  sizeDownBtn.title = '减小字号';
+  sizeDownBtn.setAttribute('aria-label', '减小字号');
+  const sizeUpBtn = action('A+', () => stepFontSize(1), 'office-button office-step-btn');
+  sizeUpBtn.title = '增大字号';
+  sizeUpBtn.setAttribute('aria-label', '增大字号');
+  const formatPainterBtn = iconAction('palette', '格式刷（复制当前样式并刷选目标文字）', () => {
+    if (formatPaintMarks) {
+      formatPaintMarks = null;
+      formatPainterBtn.setAttribute('aria-pressed', 'false');
+      paper.classList.remove('word-format-painter-active');
+      return;
+    }
+    const ts = editor.getAttributes('textStyle');
+    formatPaintMarks = {
+      bold: editor.isActive('bold'),
+      italic: editor.isActive('italic'),
+      underline: editor.isActive('underline'),
+      strike: editor.isActive('strike'),
+      superscript: editor.isActive('superscript'),
+      subscript: editor.isActive('subscript'),
+      color: ts.color || null,
+      backgroundColor: ts.backgroundColor || null,
+      fontSize: ts.fontSize || null,
+      fontFamily: ts.fontFamily || null,
+    };
+    formatPainterBtn.setAttribute('aria-pressed', 'true');
+    paper.classList.add('word-format-painter-active');
+    toast('已吸取格式，请在正文中拖选文字应用。');
+  });
+  formatPainterBtn.setAttribute('aria-pressed', 'false');
+
+  const taskListBtn = iconAction('rule', '待办清单', () => editor.chain().focus().toggleTaskList().run());
+  const calloutBtn = iconAction('notes', '插入提示框', () => {
+    if (editor.isActive('callout')) {
+      editor.chain().focus().lift('callout').run();
+      return;
+    }
+    const wrapped = editor.chain().focus().wrapIn('callout', { tone: 'info' }).run();
+    if (!wrapped) {
+      insertBlock({ type: 'callout', attrs: { tone: 'info' }, content: [{ type: 'paragraph', content: [{ type: 'text', text: '提示内容' }] }] });
+    }
+  });
+  const codeBlockBtn = iconAction('shape', '代码块', () => editor.chain().focus().toggleCodeBlock().run());
+  const mathBtn = iconAction('sigma', '插入 LaTeX 数学公式', insertMathFormula);
+
   const font = iconSelect('text', '字体', [
     ['', '默认字体'], ['Microsoft YaHei', '微软雅黑'], ['PingFang SC', '苹方'], ['SimSun', '宋体'],
     ['Arial', 'Arial'], ['Times New Roman', 'Times New Roman'], ['Menlo', 'Menlo'],
@@ -79,13 +162,31 @@ export function wordEditor(host, file, save, toast, context, sharedDoc) {
     const chain = editor.chain().focus();
     (size.input.value ? chain.setFontSize(size.input.value) : chain.unsetFontSize()).run();
   });
-  const color = iconColor('text', '文字颜色', '#2e3830');
+  const color = iconColor('text', '文字颜色', '#0f172a');
   color.input.addEventListener('input', () => editor.chain().focus().setColor(color.input.value).run());
-  const highlight = iconColor('palette', '文字底色', '#f5e6a6');
+  const highlight = iconColor('palette', '文字底色', '#fef08a');
   highlight.input.addEventListener('input', () => editor.chain().focus().setBackgroundColor(highlight.input.value).run());
   const align = iconSelect('align', '段落对齐',
     [['left', '左对齐'], ['center', '居中'], ['right', '右对齐'], ['justify', '两端对齐']], 'left');
   align.input.addEventListener('change', () => editor.chain().focus().setTextAlign(align.input.value).run());
+  const zoomSelect = iconSelect('zoom', '页面缩放', [
+    ['0.75', '75%'], ['0.9', '90%'], ['1', '100%'], ['1.15', '115%'], ['1.25', '125%'], ['1.5', '150%'], ['2', '200%'],
+  ], '1');
+  zoomSelect.input.addEventListener('change', () => {
+    const z = Number(zoomSelect.input.value) || 1;
+    paper.style.setProperty('--word-zoom', String(z));
+    paper.style.zoom = String(z);
+    statusZoom.textContent = '缩放 ' + Math.round(z * 100) + '%';
+  });
+  const focusModeBtn = iconAction('fit', '专注写作模式', () => {
+    focusMode = !focusMode;
+    host.classList.toggle('word-focus-mode', focusMode);
+    focusModeBtn.setAttribute('aria-pressed', String(focusMode));
+  });
+  focusModeBtn.setAttribute('aria-pressed', 'false');
+  const exportMdBtn = iconAction('notes', '导出 Markdown (.md)', exportMarkdownFile);
+  const printPdfBtn = iconAction('page', '打印 / 导出 PDF', () => window.print());
+
   const image = imageField((src, alt) => {
     if (!editor.isDestroyed) editor.chain().focus().setImage({ src, alt }).run();
   }, toast);
@@ -126,13 +227,14 @@ export function wordEditor(host, file, save, toast, context, sharedDoc) {
   }, toast, context);
   const views = wordViews(host, wrap, paper, editor, outlineButton, context, () => file.content);
   toolPages(tools, [
-    ['文字格式', 'bold', toolGroup(undo, redo),
-      toolGroup(stylePicker.control, size.control, ...commands.slice(0, 4).map(item => item.control))],
+    ['文字格式', 'bold', toolGroup(undo, redo, formatPainterBtn),
+      toolGroup(stylePicker.control, size.control, sizeDownBtn, sizeUpBtn, ...commands.slice(0, 4).map(item => item.control))],
     ['段落与颜色', 'align',
-      toolGroup(align.control, iconAction('indent', '段落缩进与行距', paragraphLayout), ...commands.slice(4).map(item => item.control)),
+      toolGroup(align.control, iconAction('indent', '段落缩进与行距', paragraphLayout), ...commands.slice(4).map(item => item.control), taskListBtn),
       toolGroup(color.control, highlight.control, iconAction('erase', '清除文字格式', () => editor.chain().focus().unsetAllMarks().run()))],
     ['字体与字符', 'text', toolGroup(font.control, ...vertical.map(item => item.control))],
     ['插入与导航', 'page', toolGroup(iconAction('image', '插入图片', () => image.click()), image,
+      calloutBtn, codeBlockBtn, mathBtn,
       iconAction('divider', '插入分隔线', () => editor.chain().focus().setHorizontalRule().run()),
       iconAction('link', '编辑超链接', editLink), iconAction('footnote', '插入或编辑脚注', () => editFootnote()),
       iconAction('search', '查找与替换', findReplace), outlineButton)],
@@ -144,14 +246,14 @@ export function wordEditor(host, file, save, toast, context, sharedDoc) {
       iconAction('outline', '章节导航', navigateSections)), ...layoutCommands.groups],
     ['引用', 'link', ...references.groups],
     ['审阅', 'rule', ...review.groups],
-    ['视图', 'outline', ...views],
+    ['视图', 'outline', toolGroup(zoomSelect.control, focusModeBtn, exportMdBtn, printPdfBtn), ...views],
   ]);
   for (const button of tools.querySelectorAll('button')) button.addEventListener('mousedown', event => {
     if (!button.closest('.office-tool-pager')) event.preventDefault();
   });
   tools.addEventListener('click', event => {
     if (file.content.review?.locked && event.target.closest('.office-tool-page') &&
-        !['审阅','视图'].includes(event.target.closest('.office-tool-page').getAttribute('aria-label'))) {
+        !['审阅','视图'].includes(event.target.closest('.office-tool-page').dataset.toolSection)) {
       event.preventDefault();
       event.stopImmediatePropagation();
       toast('文档已定稿，可在审阅页解除定稿。');
@@ -159,12 +261,72 @@ export function wordEditor(host, file, save, toast, context, sharedDoc) {
   }, true);
   tools.addEventListener('change', event => {
     if (file.content.review?.locked && event.target.closest('.office-tool-page') &&
-        !['审阅','视图'].includes(event.target.closest('.office-tool-page').getAttribute('aria-label'))) {
+        !['审阅','视图'].includes(event.target.closest('.office-tool-page').dataset.toolSection)) {
       event.stopImmediatePropagation();
       refreshTools();
       toast('文档已定稿，可在审阅页解除定稿。');
     }
   }, true);
+
+  function insertMathFormula() {
+    const mode = selectField('公式类型', [['inline', '行内公式'], ['block', '块级公式']], 'inline');
+    const expr = field('input', 'LaTeX 公式', 'E = mc^2');
+    expr.maxLength = 500;
+    editDialog(host, '插入 LaTeX 数学公式', [['公式类型', mode], ['LaTeX 表达式', expr]], () => {
+      const latex = expr.value.trim();
+      if (!latex) return '请输入公式内容。';
+      if (mode.value === 'block') insertBlock({ type: 'mathBlock', attrs: { latex } });
+      else editor.chain().focus().insertContent({ type: 'mathInline', attrs: { latex } }).run();
+    }, '插入');
+  }
+
+  function exportMarkdownFile() {
+    const lines = [];
+    const walk = (node) => {
+      if (!node) return;
+      if (node.type === 'heading') lines.push('#'.repeat(node.attrs?.level || 1) + ' ' + extractText(node));
+      else if (node.type === 'paragraph') lines.push(extractText(node));
+      else if (node.type === 'blockquote') lines.push('> ' + extractText(node).replace(/\n/g, '\n> '));
+      else if (node.type === 'codeBlock') lines.push('```\n' + extractText(node) + '\n```');
+      else if (node.type === 'bulletList') (node.content || []).forEach(li => lines.push('- ' + extractText(li)));
+      else if (node.type === 'orderedList') (node.content || []).forEach((li, i) => lines.push(`${i + 1}. ` + extractText(li)));
+      else if (node.type === 'taskList') (node.content || []).forEach(li => lines.push(`- [${li.attrs?.checked ? 'x' : ' '}] ` + extractText(li)));
+      else if (node.type === 'callout') lines.push('> [!NOTE]\n> ' + extractText(node).replace(/\n/g, '\n> '));
+      else if (node.type === 'mathBlock') lines.push('$$\n' + (node.attrs?.latex || '') + '\n$$');
+      else if (node.type === 'horizontalRule') lines.push('---');
+      else if (Array.isArray(node.content)) node.content.forEach(walk);
+    };
+    const extractText = (n) => {
+      if (!n) return '';
+      if (n.type === 'text') return n.text || '';
+      if (n.type === 'mathInline') return '$' + (n.attrs?.latex || '') + '$';
+      if (n.type === 'hardBreak') return '\n';
+      return (n.content || []).map(extractText).join('');
+    };
+    walk(editor.getJSON());
+    const blob = new Blob([lines.join('\n\n')], { type: 'text/markdown;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = (file.name || 'document').replace(/\.[^.]+$/, '') + '.md';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    toast('已导出 Markdown 文件。');
+  }
+
+  function updateWordStats() {
+    const text = editor.state.doc.textBetween(0, editor.state.doc.content.size, '\n', ' ');
+    const chars = text.replace(/\s+/g, '').length;
+    const cjk = (text.match(/[\u4e00-\u9fff]/g) || []).length;
+    const latinWords = (text.replace(/[\u4e00-\u9fff]/g, ' ').match(/[A-Za-z0-9_'-]+/g) || []).length;
+    const words = cjk + latinWords;
+    let paragraphs = 0;
+    editor.state.doc.descendants(node => {
+      if (['paragraph', 'heading'].includes(node.type.name) && node.textContent.trim()) paragraphs++;
+    });
+    const mins = Math.max(1, Math.ceil(words / 260));
+    statusStats.textContent = `${chars} 字符 · ${words} 词 · ${Math.max(1, paragraphs)} 段 · 预计阅读 ${mins} 分钟`;
+  }
+
   function insertTable() {
     const rows = field('input', '行数', '3');
     const columns = field('input', '列数', '3');
@@ -448,13 +610,16 @@ export function wordEditor(host, file, save, toast, context, sharedDoc) {
   }
   function refreshTools() {
     for (const { control, mark } of [...commands, ...vertical]) control.setAttribute('aria-pressed', String(editor.isActive(mark)));
+    taskListBtn.setAttribute('aria-pressed', String(editor.isActive('taskList')));
+    calloutBtn.setAttribute('aria-pressed', String(editor.isActive('callout')));
+    codeBlockBtn.setAttribute('aria-pressed', String(editor.isActive('codeBlock')));
     style.value = String([1, 2, 3].find(level => editor.isActive('heading', { level })) ?? 0);
     align.input.value = ['center', 'right', 'justify'].find(textAlign => editor.isActive({ textAlign })) ?? 'left';
     const current = editor.getAttributes('textStyle');
     size.input.value = current.fontSize ?? '';
     font.input.value = current.fontFamily ?? '';
-    color.sync(validColor(current.color, '#2e3830'));
-    highlight.sync(validColor(current.backgroundColor, '#f5e6a6'));
+    color.sync(validColor(current.color, '#0f172a'));
+    highlight.sync(validColor(current.backgroundColor, '#fef08a'));
     const inTable = editor.isActive('table');
     for (const control of [...tableTools, ...tableCommands]) control.disabled = !inTable;
     tableCommands[1].disabled = !editor.can().splitCell();
@@ -473,6 +638,7 @@ export function wordEditor(host, file, save, toast, context, sharedDoc) {
   references.refresh();
   review.refresh();
   refreshTools();
+  updateWordStats();
   return {
     destroy: () => editor.destroy(),
     refresh(focus) {
@@ -487,6 +653,7 @@ export function wordEditor(host, file, save, toast, context, sharedDoc) {
       references.refresh();
       review.refresh();
       refreshOutline();
+      updateWordStats();
       editor.commands.setTextSelection(Math.max(1, Math.min(position, editor.state.doc.content.size - 1)));
       wrap.scrollTop = top;
       if (Number.isInteger(focus?.block)) editor.view.dom.children[focus.block]?.scrollIntoView({ block: 'nearest' });

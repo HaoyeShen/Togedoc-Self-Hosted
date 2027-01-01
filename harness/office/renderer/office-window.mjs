@@ -1,3 +1,4 @@
+import './studio/studio-language.ts';
 import { wordEditor } from './word.mjs';
 import { projectionSurface } from './slide-show.mjs';
 import { el } from './ui.mjs';
@@ -16,6 +17,7 @@ function reading(state) {
   document.body.dataset.window = 'word';
   pending.remove();
   const heading = el('header', 'aux-document-header');
+  heading.dataset.i18nSkip = '';
   root.append(heading);
   const file = { content: readOnly(state.content) };
   const editor = wordEditor(root, file, () => {}, () => {});

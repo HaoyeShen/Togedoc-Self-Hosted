@@ -1,13 +1,15 @@
 import { createHash } from 'node:crypto';
 import JSZip from 'jszip';
+import { readZipText } from './zip-safe.mjs';
 import {
-  Bookmark, CommentRangeEnd, CommentRangeStart, CommentReference, DeletedTextRun, Document, EndnoteReferenceRun,
+  ImportedXmlComponent, Bookmark, CommentRangeEnd, CommentRangeStart, CommentReference, DeletedTextRun, Document, EndnoteReferenceRun,
   ExternalHyperlink, Footer, FootnoteReferenceRun, Header, HeadingLevel, ImageRun, InsertedTextRun,
   Packer, PageBreak, PageNumber, Paragraph, SimpleField, Table, TableCell, TableOfContents, TableRow, TextRun, WidthType,
 } from 'docx';
 import { officeLink, validColor } from './model.mjs';
 import { wordPageSettings, wordPaperSizes, wordSections, wordThemes } from './word-pages.mjs';
 import { catalogNames } from './word-references.mjs';
+import { formulaOmml } from './slide-formulas.mjs';
 
 const dateOf = value => new Date(Number(value) > 0 && Number(value) < 8.64e15 ? Number(value) : Date.now());
 const bookmarkName = value => typeof value === 'string' && /^[a-zA-Z][a-zA-Z0-9_]{1,38}$/.test(value) ? value : '';
@@ -44,8 +46,23 @@ function runProperties(marks, theme) {
   };
 }
 
+// The embedded document retains exact LaTeX for editing in Togedoc. Supply
+// native Office Math too, so other word processors can display the equation.
+function mathRun(node) {
+  const latex = String(node.attrs?.latex || '');
+  try {
+    const xml = formulaOmml(latex, 'word');
+    if (xml.includes('<m:t>')) {
+      const [omml] = ImportedXmlComponent.fromXmlString(xml).root;
+      if (omml?.rootKey === 'm:oMath') return omml;
+    }
+  } catch { /* Incomplete expressions still have a readable representation. */ }
+  return new TextRun({text:latex,font:'Cambria Math'});
+}
+
 function inline(nodes = [], context) {
   return nodes.flatMap((n) => {
+    if (n.type === 'mathInline' || n.type === 'mathBlock') return [mathRun(n)];
     if (n.type === "hardBreak") return [new TextRun({ break: 1 })];
     if (n.type === 'footnote' || n.type === 'endnote') {
       const text = typeof n.attrs?.text === 'string' ? n.attrs.text.slice(0, 2000) : '';
@@ -119,6 +136,24 @@ function blocks(nodes = [], context) {
           )
         })
       ];
+    if (n.type === 'mathBlock')
+      return [new Paragraph({children:[mathRun(n)],alignment:'center',spacing:{before:120,after:180}})];
+    if (n.type === 'taskList') return (n.content || []).flatMap(item => {
+      const [first, ...rest] = item.content || [];
+      const marker = new TextRun({text:item.attrs?.checked ? '☑ ' : '☐ ',font:'Segoe UI Symbol'});
+      const plain = first?.type === 'paragraph';
+      return [
+        new Paragraph({children:[marker,...(plain ? inline(first.content,context) : [])],spacing:{after:120}}),
+        ...blocks(plain ? rest : item.content,context),
+      ];
+    });
+    if (n.type === 'callout') {
+      const fill = {tip:'EEF2FF',warning:'FFF6DA',danger:'FFF1F2'}[n.attrs?.tone];
+      return (n.content || []).flatMap(child => child.type === 'paragraph' ?
+        [new Paragraph({...paragraphProperties(child),children:inline(child.content,context),
+          shading:{fill:typeof fill === 'string' ? fill : 'EFF6FF'},indent:{left:190,right:190}})] :
+        blocks([child],context));
+    }
     if (n.type === "bulletList" || n.type === "orderedList")
       return (n.content || []).flatMap(
         (li, i) => (li.content || []).map(
@@ -328,10 +363,9 @@ export async function exportWord(file) {
 export async function restoreWordPackage(buffer) {
   try {
     const zip = await JSZip.loadAsync(buffer);
-    const entry = zip.file('customXml/harness-word.xml');
-    if (!entry) return null;
-    const xml = await entry.async('string');
-    const match = xml.length < 30_000_000 && /sha="([0-9a-f]{64})">([A-Za-z0-9+/]+={0,2})<\/h:word>$/.exec(xml);
+    if (!zip.file('customXml/harness-word.xml')) return null;
+    const xml = await readZipText(zip, 'customXml/harness-word.xml', 30_000_000);
+    const match = /sha="([0-9a-f]{64})">([A-Za-z0-9+/]+={0,2})<\/h:word>$/.exec(xml);
     if (!match) return null;
     if (await documentHash(zip) !== match[1]) return null;
     const content = JSON.parse(Buffer.from(match[2], 'base64').toString('utf8'));

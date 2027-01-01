@@ -9,6 +9,7 @@ const base = desktop ? join(root, 'harness') : root;
 const read = path => readFile(path, 'utf8');
 const lock = JSON.parse(await read(join(base, 'package-lock.json')));
 const sections = [await read(join(root, 'LICENSE')), await read(join(root, 'THIRD_PARTY.md'))];
+sections.push(await read(join(base, 'public/assets/studio-public-sans-OFL.txt')));
 for (const [path, meta] of Object.entries(lock.packages)) {
   if (!path || meta.dev) continue;
   const dir = resolve(base, path);
@@ -23,6 +24,10 @@ for (const [path, meta] of Object.entries(lock.packages)) {
     }
   }
   if (name.startsWith('@micropython/')) texts.push(await read(join(root, 'src/python/MicroPython-LICENSE.txt')));
+  if (name === 'gsap') {
+    const terms = (await read(join(dir, 'gsap-core.js'))).match(/@license (Copyright[^*]+)\*\s+Subject to the terms at (https:\/\/gsap\.com\/standard-license)/);
+    if (terms) texts.push(terms[1].trim() + '\nSubject to the terms at ' + terms[2]);
+  }
   if (!texts.length && name === 'isarray') texts.push((await read(join(dir, 'README.md'))).split('## License').at(-1));
   if (!texts.length && name === 'https') {
     texts.push((await read(join(root, 'LICENSE'))).replace(/^Copyright .+$/m, 'Copyright (c) ' + author));

@@ -1,3 +1,4 @@
+import { ySyncPluginKey } from '@tiptap/y-tiptap';
 import { Plugin } from '@tiptap/pm/state';
 import { DOMSerializer } from '@tiptap/pm/model';
 import { ReplaceStep } from '@tiptap/pm/transform';
@@ -14,7 +15,7 @@ export function wordTracking(active) {
     appendTransaction(transactions, old, state) {
       if (!active() || transactions.length !== 1) return;
       const source = transactions[0];
-      if (!source.docChanged || ['wordReview', 'history$', 'preventUpdate'].some(key => source.getMeta(key))) return;
+      if (!source.docChanged || source.getMeta(ySyncPluginKey) || ['wordReview', 'history$', 'preventUpdate'].some(key => source.getMeta(key))) return;
       const { trackedInsertion, trackedDeletion, trackedFormat } = state.schema.marks;
       const result = state.tr;
       const attrs = { id: crypto.randomUUID(), created: Date.now() };
@@ -95,7 +96,7 @@ function numberInput(label, value, min, max) {
 export function wordLayoutTools(host, editor, settings, applySettings, insertBlock, toast) {
   const decorations = iconAction('palette', '页面边框、背景与水印', () => {
     const old = settings();
-    const border = field('input', '页面边框颜色'); border.type = 'color'; border.value = validColor(old.border, '#a5b6a4');
+    const border = field('input', '页面边框颜色'); border.type = 'color'; border.value = validColor(old.border, '#a6b5c8');
     const background = field('input', '页面背景颜色'); background.type = 'color'; background.value = validColor(old.background, '#ffffff');
     const frame = field('input', '显示页面边框'); frame.type = 'checkbox'; frame.checked = Boolean(old.border);
     const colored = field('input', '使用页面背景色'); colored.type = 'checkbox'; colored.checked = Boolean(old.background);

@@ -1,9 +1,12 @@
 import mammoth from "mammoth";
+import { imageSize } from "image-size";
 import XLSX from "xlsx";
 import JSZip from "jszip";
+import { readZipText } from "./zip-safe.mjs";
 import { XMLParser } from "fast-xml-parser";
 import { Window } from 'happy-dom';
 import pptxgen from "pptxgenjs";
+import { boardContent } from './board-model.mjs';
 import { exportWord, restoreWordPackage } from './word-package.mjs';
 import { generateJSON } from "@tiptap/html/server";
 import { posix } from 'node:path';
@@ -13,7 +16,7 @@ import { calculate } from './formula.mjs';
 import { embeddedImage, formats, generationData, limits, mindBorders, mindCard, mindBounds, mindConnector, mindFrames, mindLayouts, mindMarkers, mindShapes, mindThemes, officeLink, sheetName, slideLayouts, validColor } from './model.mjs';
 import { cellRange, rangeAddress, shownRow } from './sheet-tools.mjs';
 import { exportSheetSettings, importSheetSettings } from './sheet-xlsx.mjs';
-import { clamp, slideDimensions, slideFonts, slideObject, slideObjectNames, slideShapes } from './slide-model.mjs';
+import { clamp, slideImageFrame, slideDimensions, slideFonts, slideObject, slideObjectNames, slideShapes } from './slide-model.mjs';
 import { finishSlidePackage, nativeGraphicData, putSlideObject, readSlidePackage, readTransition } from './slide-package.mjs';
 import { readSlideTiming } from './slide-timing.mjs';
 import { readOlePackage } from './slide-attachments.mjs';
@@ -21,6 +24,40 @@ import { readSmartArt, validSmartArt } from './slide-smartart.mjs';
 import { pageMaster } from './slide-masters.mjs';
 import { sectionModes, wordPageSettings, wordPaperSizes } from './word-pages.mjs';
 import { exportXmind, importXmind } from './mind-xmind.mjs';
+
+// Match CSS object-fit: contain. Use the same units as the supplied slide
+// dimensions (inches on export, EMU when comparing with an imported shape).
+function picturePlacement(image, slide, width, height) {
+  const f = slideImageFrame(slide);
+  const fw = width*f.imageWidth/100, fh = height*f.imageHeight/100;
+  let w=fw, h=fh;
+  try {
+    const size=imageSize(Buffer.from(image.slice(image.indexOf(',')+1),'base64'));
+    if (size.width>0 && size.height>0) {
+      const scale=Math.min(fw/size.width,fh/size.height);
+      w=size.width*scale;
+      h=size.height*scale;
+    }
+  } catch { /* Retain the bounding box for unsupported raster encodings. */ }
+  return {x:width*f.imageX/100+(fw-w)/2,y:height*f.imageY/100+(fh-h)/2,w,h};
+}
+
+function readPictureFrame(tag, image, saved, width, height) {
+  const transform=tag?.['p:spPr']?.['a:xfrm'];
+  const off=transform?.['a:off'], ext=transform?.['a:ext'];
+  const x=Number(off?.['@_x']), y=Number(off?.['@_y']), w=Number(ext?.['@_cx']), h=Number(ext?.['@_cy']);
+  if (![x,y,w,h].every(Number.isFinite) || w<=0 || h<=0 || width<=0 || height<=0)
+    return saved ? slideImageFrame(saved) : {};
+  // Keep the original floating-point container unless the picture was moved
+  // externally. A native editor rounds coordinates to integer EMUs.
+  if (saved) {
+    const expected=picturePlacement(image,saved,width,height);
+    if (Math.max(Math.abs(x-expected.x),Math.abs(y-expected.y),Math.abs(w-expected.w),Math.abs(h-expected.h))<=2)
+      return slideImageFrame(saved);
+  }
+  return slideImageFrame({ imageX:x*100/width, imageY:y*100/height,
+    imageWidth:w*100/width, imageHeight:h*100/height });
+}
 
 const markdown = new MarkdownIt({ html: false }).disable('image');
 
@@ -114,6 +151,8 @@ async function importFile(buffer, filename) {
   if (ext === 'xmind') return importXmind(buffer);
   if (ext === "json") {
     const value = JSON.parse(buffer.toString("utf8"));
+    if (value?.app === 'Togedoc' && value.type === 'board')
+      return { type: 'board', content: boardContent(value.content) };
     const content = value.content || value;
     if (!Array.isArray(content.nodes) || !content.nodes.length || content.nodes.length > 500)
       throw Error(
@@ -157,44 +196,53 @@ async function importFile(buffer, filename) {
       ...(Object.hasOwn(mindThemes, content.theme) ? { theme: content.theme } : {}) } };
   }
   throw Error(
-    "支持导入 .docx、.pptx、.xlsx、.xls、.csv、.txt、.md、.py、.xmind 和思维导图 .json 文件。"
+    "支持导入 .docx、.pptx、.xlsx、.xls、.csv、.txt、.md、.py、.xmind 和白板或思维导图 .json 文件。"
   );
 }
 function restoreFootnotes(html) {
   if (!html.includes('id="footnote-ref-')) return html;
-  const window = new Window({ settings: { disableJavaScriptEvaluation: true, disableCSSFileLoading: true, disableIframePageLoading: true } });
-  const root = window.document.createElement('div');
-  root.innerHTML = html;
-  for (const anchor of root.querySelectorAll('sup > a[id^="footnote-ref-"]')) {
-    const target = anchor.getAttribute('href');
-    if (!/^#footnote-\d+$/.test(target)) continue;
-    const note = root.querySelector(target);
-    if (!note) continue;
-    const body = note.cloneNode(true);
-    for (const backlink of body.querySelectorAll('a[href^="#footnote-ref-"]')) backlink.remove();
-    const parts = Array.from(body.querySelectorAll('p'));
-    const text = (parts.length ? parts.map(part => (part.textContent || '').trim()).join('\n') : (body.textContent || '').trim()).slice(0, 2000);
-    const ref = window.document.createElement('sup');
-    ref.setAttribute('data-footnote-id', crypto.randomUUID());
-    ref.setAttribute('data-footnote-text', text);
-    const wrapper = anchor.parentElement;
-    const before = wrapper.cloneNode(false), after = wrapper.cloneNode(false);
-    while (wrapper.firstChild !== anchor) before.append(wrapper.firstChild);
-    while (anchor.nextSibling) after.append(anchor.nextSibling);
-    wrapper.replaceWith(...[before, ref, after].filter(node => node === ref || node.hasChildNodes()));
+  const window = new Window({ settings: {
+    enableJavaScriptEvaluation: false, disableJavaScriptEvaluation: true, disableJavaScriptFileLoading: true,
+    enableCSSFileLoading: false, disableCSSFileLoading: true, enableImageFileLoading: false,
+    enableFileSystemHttpRequests: false, enableIframePageLoading: false, disableIframePageLoading: true,
+    navigation: { disableMainFrameNavigation: true, disableChildFrameNavigation: true, disableChildPageNavigation: true },
+  } });
+  try {
+    const root = window.document.createElement('div');
+    root.innerHTML = html;
+    for (const anchor of root.querySelectorAll('sup > a[id^="footnote-ref-"]')) {
+      const target = anchor.getAttribute('href');
+      if (!/^#footnote-\d+$/.test(target)) continue;
+      const note = root.querySelector(target);
+      if (!note) continue;
+      const body = note.cloneNode(true);
+      for (const backlink of body.querySelectorAll('a[href^="#footnote-ref-"]')) backlink.remove();
+      const parts = Array.from(body.querySelectorAll('p'));
+      const text = (parts.length ? parts.map(part => (part.textContent || '').trim()).join('\n') : (body.textContent || '').trim()).slice(0, 2000);
+      const ref = window.document.createElement('sup');
+      ref.setAttribute('data-footnote-id', crypto.randomUUID());
+      ref.setAttribute('data-footnote-text', text);
+      const wrapper = anchor.parentElement;
+      const before = wrapper.cloneNode(false), after = wrapper.cloneNode(false);
+      while (wrapper.firstChild !== anchor) before.append(wrapper.firstChild);
+      while (anchor.nextSibling) after.append(anchor.nextSibling);
+      wrapper.replaceWith(...[before, ref, after].filter(node => node === ref || node.hasChildNodes()));
+    }
+    for (const note of root.querySelectorAll('li[id^="footnote-"]')) {
+      const container = note.parentElement;
+      note.remove();
+      if (!container.children.length) container.remove();
+    }
+    return root.innerHTML;
+  } finally {
+    void window.happyDOM?.close?.();
   }
-  for (const note of root.querySelectorAll('li[id^="footnote-"]')) {
-    const container = note.parentElement;
-    note.remove();
-    if (!container.children.length) container.remove();
-  }
-  return root.innerHTML;
 }
 
 async function importWordPages(buffer) {
   const zip = await JSZip.loadAsync(buffer);
   const parser = new XMLParser({ ignoreAttributes: false, parseTagValue: false });
-  const read = async path => zip.file(path) ? zip.file(path).async('string') : '';
+  const read = async path => readZipText(zip, path, 25_000_000);
   const [source, rels, documentSettings] = await Promise.all(
     ['word/document.xml', 'word/_rels/document.xml.rels', 'word/settings.xml'].map(read));
   const document = parser.parse(source)?.['w:document'];
@@ -263,8 +311,8 @@ async function importSlides(buffer) {
   const zip = await JSZip.loadAsync(buffer);
   const parser = new XMLParser({ ignoreAttributes: false, parseTagValue: false });
   async function xml(path) {
-    const entry = zip.file(path);
-    return entry ? parser.parse(await entry.async('string')) : {};
+    const text = await readZipText(zip, path, 15_000_000);
+    return text ? parser.parse(text) : {};
   }
   const list = value => value == null ? [] : Array.isArray(value) ? value : [value];
   function paragraphs(shape) {
@@ -456,7 +504,8 @@ async function importSlides(buffer) {
       ...(objects.length ? { objects } : {}), ...nativeTransitions, hidden: ['0','false'].includes(document?.['@_show']),
       ...(typeof preferences?.section === 'string' ? { section: preferences.section.slice(0,70) } : {}),
       ...(typeof preferences?.theme === 'string' ? { theme: preferences.theme } : {}),
-      ...(comments.length ? { comments } : {}), notes, ...(imageData ? { image: imageData } : {}),
+      ...(comments.length ? { comments } : {}), notes, ...(imageData ? { image:imageData,
+        ...readPictureFrame(imageTag,imageData,preferences?.imageFrame,slideWidth,slideHeight) } : {}),
     };
   }));
   const native = slideDimensions({ size: meta.size || (Math.abs(slideWidth / slideHeight - 16/9) < .002 ? 'wide' : 'custom'), width: slideWidth / 914400, height: slideHeight / 914400 });
@@ -477,6 +526,10 @@ function archivePath(source, target) {
 
 async function exportFile(file, variant) {
   const content = file.content;
+  if (file.type === 'board') {
+    const json = { app: 'Togedoc', type: 'board', content: boardContent(content) };
+    return { buffer: Buffer.from(JSON.stringify(json)), mime: 'application/json', ext: 'json' };
+  }
   if (file.type === 'python') return { buffer: Buffer.from(content.source, 'utf8'), mime: 'text/plain; charset=utf-8', ext: 'py' };
   if (file.type === 'word') return exportWord(file);
   if (file.type === "sheet") {
@@ -555,10 +608,10 @@ async function exportFile(file, variant) {
     const master = content.master;
     if (master) {
       const objects = [];
-      const furniture = (value, y) => ({ text: { text: value, options: { x: .8*sx, y: y*sy, w: 9*sx, h: .25*sy, fontFace: font, fontSize: 10, color: '526456', margin: 0 } } });
+      const furniture = (value, y) => ({ text: { text: value, options: { x: .8*sx, y: y*sy, w: 9*sx, h: .25*sy, fontFace: font, fontSize: 10, color: '52637c', margin: 0 } } });
       if (master.header) objects.push(furniture(master.header, .22));
       if (master.footer) objects.push(furniture(master.footer, 7.05));
-      if (master.band) objects.push({ rect: { x: 0, y: 0, w: size.width, h: .11*sy, line: { transparency: 100 }, fill: { color: validColor(master.accent, '#74a284').slice(1) } } });
+      if (master.band) objects.push({ rect: { x: 0, y: 0, w: size.width, h: .11*sy, line: { transparency: 100 }, fill: { color: validColor(master.accent, '#5788dd').slice(1) } } });
       pptx.defineSlideMaster({ title: 'HARNESS_MASTER', objects, background: { color: validColor(master.background).slice(1) },
         ...(master.pageNumbers ? { slideNumber: { x: 11.6*sx, y: 7.05*sy, w: 1.2*sx, h: .24*sy, fontFace: font, fontSize: 9 } } : {}) });
     }
@@ -576,7 +629,7 @@ async function exportFile(file, variant) {
         fontSize: s.layout === "content" ? 32 : 42,
         bold: true,
         fontFace: font,
-        color: validColor(s.titleColor, '#2f513b').slice(1),
+        color: validColor(s.titleColor, '#173573').slice(1),
         breakLine: false,
         margin: 0
       });
@@ -589,12 +642,14 @@ async function exportFile(file, variant) {
         fit: "shrink",
         fontSize: 18,
         fontFace: font,
-        color: validColor(s.bodyColor, '#405944').slice(1),
+        color: validColor(s.bodyColor, '#334155').slice(1),
         margin: 0,
         paraSpaceAfter: 10
       });
-      if (s.image?.startsWith("data:image/"))
-        slide.addImage({ data: s.image, objectName: "togedoc-primary-picture", x: 8.7*sx, y: 1.5*sy, w: 3.8*sx, h: 4.2*sy });
+      if (embeddedImage(s.image)) {
+        slide.addImage({ data:s.image, objectName:"togedoc-primary-picture",
+          ...picturePlacement(s.image,s,size.width,size.height) });
+      }
       for (const [index, object] of (s.objects ?? []).entries()) {
         const frame = {
           x: object.x / 100 * size.width, y: object.y / 100 * size.height,
@@ -646,7 +701,7 @@ function mindSvg({ nodes, layout, theme, background, relations = [] }) {
     .replace(/[&<>"']/g, char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;'})[char]);
   const canvas = validColor(background, style.background);
   const frames = mindFrames(nodes).map(({ node, left, top, right, bottom }) => {
-    const edge = validColor(node.color, '#42775b');
+    const edge = validColor(node.color, '#2563eb');
     const bounds = '<rect x="' + (left - 8) + '" y="' + (top - 8) + '" width="' + (right - left + 16) + '" height="' + (bottom - top + 16) +
       '" rx="11" fill="' + edge + '" fill-opacity=".08" stroke="' + (node.boundary ? edge : 'none') + '" stroke-dasharray="5 4"/>';
     return bounds + (node.summary ? '<text x="' + ((left + right) / 2) + '" y="' + (bottom + 23) +
@@ -655,7 +710,7 @@ function mindSvg({ nodes, layout, theme, background, relations = [] }) {
   const lines = nodes.flatMap(node => {
     const parent = byId.get(node.parent);
     if (!parent) return [];
-    return ['<path d="' + mindConnector(parent, node, layout) + '" fill="none" stroke="' + validColor(node.color, '#42775b') + '" stroke-width="2" opacity=".7"/>'];
+    return ['<path d="' + mindConnector(parent, node, layout) + '" fill="none" stroke="' + validColor(node.color, '#2563eb') + '" stroke-width="2" opacity=".7"/>'];
   });
   const relationLines = relations.flatMap(relation => {
     const from = byId.get(relation.from), to = byId.get(relation.to);
@@ -673,7 +728,7 @@ function mindSvg({ nodes, layout, theme, background, relations = [] }) {
     const tag = node.tag ? '<text x="' + center + '" y="' + (card.height - 5) + '" fill="' + style.ink +
       '" text-anchor="middle" font-size="8" font-family="sans-serif">' + escape(node.tag) + '</text>' : '';
     const box = '<g transform="translate(' + node.x + ' ' + node.y + ')"><rect width="' + card.width + '" height="' + card.height + '" rx="' + radius + '" fill="' +
-      validColor(node.fill, style.surface) + '" stroke="' + validColor(node.color, '#42775b') + '" stroke-dasharray="' + dash + '"/>' +
+      validColor(node.fill, style.surface) + '" stroke="' + validColor(node.color, '#2563eb') + '" stroke-dasharray="' + dash + '"/>' +
       (image ? '<image x="9" y="6" width="27" height="26" href="' + image + '" preserveAspectRatio="xMidYMid meet"/>' : '') +
       card.lines.map((line, i) => '<text x="' + center + '" y="' + (23 + 18 * i) + '" fill="' + style.ink +
       '" text-anchor="middle" font-size="13" font-family="sans-serif">' + escape(line) + '</text>').join('') + tag + '<title>' +

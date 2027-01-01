@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { Loader2, X, CircleCheck } from "lucide-react";
+import { Loader2, X, CircleCheck, ShieldCheck, Users, Cloud, Layers3, RefreshCw, Volume2 } from "lucide-react";
 import { api, post } from "./api";
 import { BoundAuth } from "./components/BoundAuth";
+import { ThemePicker } from "./components/ThemePicker";
+import { LanguageSwitcher } from "./i18n";
 import { avatarImage } from "./avatar";
-import { Logo, HeroArt, Modal } from "./components/UI";
+import { Logo, Modal } from "./components/UI";
 import type { Session } from "./types";
 
-type Policy = {localCaptcha?:boolean; githubBound?:boolean; githubOnly?:boolean; emailCaptcha?:boolean; githubLogin?:boolean; emailVerification?:boolean; inviteOnly?:boolean; registrationClosed?:boolean; secureCookies:boolean; demo:boolean};
+type Policy = {localCaptcha?:boolean; organization?:string; githubBound?:boolean; githubOnly?:boolean; emailCaptcha?:boolean; githubLogin?:boolean; emailVerification?:boolean; inviteOnly?:boolean; registrationClosed?:boolean; secureCookies:boolean; demo:boolean};
 const bootSteps = 2;
 const syncAll = async (owner:string)=>(await import("./personal/store")).syncAll(owner);
 type Notify = (message: string, error?: boolean) => void;
@@ -28,11 +30,31 @@ export default function App() {
   const location = useLocation(),
     navigate = useNavigate();
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const expiredAt = useRef(0);
   const notify = useCallback<Notify>((message, error = false) => {
+    // Callers still report the raw 401 right after the session expiry notice; keep the clearer one.
+    if (error && Date.now() - expiredAt.current < 4000 && (message === "请先登录" || message === "请重新登录")) return;
     setToast({ message, error });
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 4200);
+    toastTimer.current = setTimeout(() => setToast(null), error ? 8000 : 4200);
   }, []);
+  const sessionRef = useRef<Session | null>(null);
+  sessionRef.current = session;
+  useEffect(() => {
+    const expired = () => {
+      if (!sessionRef.current) return;
+      sessionRef.current = null;
+      void import("./agent/settings").then((m) => m.forgetSessionKeys());
+      setEntryPolicy(null);
+      setSession(null);
+      setAuth("login");
+      expiredAt.current = 0;
+      notify("登录已过期或已在其他设备退出，请重新登录", true);
+      expiredAt.current = Date.now();
+    };
+    window.addEventListener("togedoc-unauthorized", expired);
+    return () => window.removeEventListener("togedoc-unauthorized", expired);
+  }, [notify]);
   const refresh = useCallback(async () => {
     const me = await api<Session>("/me");
     setSession(me);
@@ -106,30 +128,45 @@ export default function App() {
     if(availableUpdate && location.pathname==="/" && !document.querySelector('[role="dialog"]'))window.location.reload();
   },[availableUpdate,location.pathname]);
   async function logout() {
-    await post("/auth/logout");
-    (await import("./agent/settings")).forgetSessionKeys();
-    setEntryPolicy(null);
-    setSession(null);
-    setAuth("login");
-    navigate("/");
+    sessionRef.current = null;
+    try {
+      await post("/auth/logout");
+    } catch {
+      /* Clear local session state even when offline. */
+    } finally {
+      try {
+        (await import("./agent/settings")).forgetSessionKeys();
+      } catch {
+        /* ignore */
+      }
+      setEntryPolicy(null);
+      setSession(null);
+      setAuth("login");
+      navigate("/");
+    }
   }
   if (loading)
     return (
       <div className="app-loading">
-        <Logo />
-        <h2>正在准备工作台</h2><progress className="boot-progress" aria-label="工作台加载进度" max={bootSteps} value={progress}/>
-        <p>{progress ? "正在打开文件列表" : "正在连接工作台"} · {Math.round(progress*100/bootSteps)}%</p>
+        <div className="app-loading-card">
+          <Logo />
+          <h2>正在准备工作台</h2>
+          <progress className="boot-progress" aria-label="工作台加载进度" max={bootSteps} value={progress}/>
+          <p>{progress ? "正在打开文件列表" : "正在连接工作台"} · {Math.round(progress*100/bootSteps)}%</p>
+        </div>
       </div>
     );
   if (fatal)
     return (
       <div className="app-loading">
-        <Logo />
-        <h3>暂时无法连接工作台</h3>
-        <p>{fatal}</p>
-        <button className="primary" onClick={() => window.location.reload()}>
-          重新连接
-        </button>
+        <div className="app-loading-card">
+          <Logo />
+          <h3>暂时无法连接工作台</h3>
+          <p>{fatal}</p>
+          <button className="primary" onClick={() => window.location.reload()}>
+            重新连接
+          </button>
+        </div>
       </div>
     );
   if (httpsRequired) {
@@ -137,48 +174,90 @@ export default function App() {
     secureUrl.protocol = "https:";
     return (
       <div className="app-loading">
-        <Logo />
-        <h3>请通过 HTTPS 登录或创建账号</h3>
-        <p>打开安全连接后，浏览器才能保存你的登录状态。</p>
-        <a className="primary" href={secureUrl.href}>打开安全网址</a>
+        <div className="app-loading-card">
+          <Logo />
+          <h3>请通过 HTTPS 登录或创建账号</h3>
+          <p>打开安全连接后，浏览器才能保存你的登录状态。</p>
+          <a className="primary" href={secureUrl.href}>打开安全网址</a>
+        </div>
       </div>
     );
   }
+  const authView = auth && (
+    <Auth
+      inline={!session}
+      initialPolicy={entryPolicy}
+      mode={auth}
+      setMode={setAuth}
+      close={() => {
+        if (session) setAuth(null);
+      }}
+      onDone={async () => {
+        try {
+          await enterWorkspace(api<Session>("/me"));
+          setAuth(null);
+          notify("欢迎来到 Togedoc");
+        } catch(error){setFatal((error as Error).message);}
+        finally{setLoading(false);}
+      }}
+    />
+  );
   return (
     <>
       {session && Workbench ? (
-        <Workbench connection={connection} onConnect={()=>void connect(true)}
-          session={session} refresh={refresh} notify={notify}
-          onAuth={()=>setAuth(session.user.demo?"register":"login")} onLogout={logout}/>
+        <>
+          <Workbench connection={connection} onConnect={()=>void connect(true)}
+            session={session} refresh={refresh} notify={notify}
+            onAuth={()=>setAuth(session.user.demo?"register":"login")} onLogout={logout}/>
+          {authView}
+        </>
       ) : (
-        <div className="auth-background">
-          <Logo />
-          <h1>团队工作台</h1>
-          <HeroArt />
+        <div className="auth-shell">
+          <aside className="auth-showcase">
+            <div className="auth-showcase-top">
+              <Logo />
+            </div>
+            <div className="auth-showcase-copy">
+              <span className="auth-kicker" data-i18n-skip>{entryPolicy?.organization || "Togedoc"} · {window.location.host}</span>
+              <h1>把好想法，<br />变成共同的作品</h1>
+              <p>在一个清爽、安全的空间里创建文档、表格、演示文稿、思维导图、白板与 Python 代码。</p>
+              <ul className="auth-highlights">
+                <li><Users size={16} aria-hidden="true" /><span>多人实时协作编辑与在线光标</span></li>
+                <li><Layers3 size={16} aria-hidden="true" /><span>六类文件原生编辑，支持 Office 导入导出</span></li>
+                <li><Cloud size={16} aria-hidden="true" /><span>本地离线草稿与云端同步自由切换</span></li>
+                <li><ShieldCheck size={16} aria-hidden="true" /><span>精细分享权限、会话管理与版本恢复</span></li>
+              </ul>
+            </div>
+            <div className="auth-showcase-art">
+              <figure className="auth-visual-frame">
+                <img
+                  src="/assets/auth-showcase.jpg"
+                  alt=""
+                  aria-hidden="true"
+                  loading="eager"
+                />
+              </figure>
+            </div>
+          </aside>
+          <main className="auth-panel">
+            <div className="auth-panel-top">
+              <div className="auth-mobile-logo"><Logo small /></div>
+              <LanguageSwitcher />
+              <ThemePicker />
+            </div>
+            <div className="auth-panel-body">
+              {authView}
+            </div>
+          </main>
         </div>
-      )}
-      {auth && (
-        <Auth
-          initialPolicy={entryPolicy}
-          mode={auth}
-          setMode={setAuth}
-          close={() => {
-            if (session) setAuth(null);
-          }}
-          onDone={async () => {
-            try {
-              await enterWorkspace(api<Session>("/me"));
-              setAuth(null);
-              notify("欢迎来到 Togedoc");
-            } catch(error){setFatal((error as Error).message);}
-            finally{setLoading(false);}
-          }}
-        />
       )}
       {toast && (
         <div className={`toast ${toast.error ? "error" : ""}`} role="status">
-          {toast.error ? <X size={17} /> : <CircleCheck size={17} />}
+          {toast.error ? <X size={16} className="toast-icon" /> : <CircleCheck size={16} className="toast-icon" />}
           <span>{toast.message}</span>
+          <button type="button" className="toast-close" aria-label="关闭提示" onClick={() => setToast(null)}>
+            <X size={14} />
+          </button>
         </div>
       )}
     </>
@@ -190,12 +269,14 @@ function Auth({
   setMode,
   close,
   onDone,
+  inline = false,
 }: {
   initialPolicy:Policy|null;
   mode: "login" | "register";
   setMode: (m: "login" | "register") => void;
   close: () => void;
   onDone: () => Promise<void>;
+  inline?: boolean;
 }) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
@@ -246,7 +327,6 @@ function Auth({
   },[mode,retry,initialPolicy]);
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy || !policy) return;
     setBusy(true);
     setError("");
     const data = Object.fromEntries(new FormData(e.currentTarget));
@@ -265,28 +345,40 @@ function Auth({
       } else {
         setError((err as Error).message);
         if (purpose) setChallengeVersion(n => n + 1);
-        if (mode === "register") setRetry(n => n + 1);
+        if(mode==="register")setRetry(n=>n+1);
       }
     } finally {
       setBusy(false);
     }
   }
   if (policy?.githubBound) {
-    return <BoundAuth close={close} onDone={onDone} registrationClosed={!!policy.registrationClosed} githubLogin={!!policy.githubLogin}
+    return <BoundAuth inline={inline} close={close} onDone={onDone} registrationClosed={!!policy.registrationClosed} githubLogin={!!policy.githubLogin}
       register={mode==="register"} setRegister={value => setMode(value ? "register" : "login")}/>;
   }
+  const wrap = (title: string, subtitle: string, body: import("react").ReactNode) =>
+    inline ? (
+      <section className="auth-card" aria-label={title}>
+        <div className="auth-card-head">
+          <h2>{title}</h2>
+          <p>{subtitle}</p>
+        </div>
+        {body}
+      </section>
+    ) : (
+      <Modal title={title} subtitle={subtitle} onClose={close}>{body}</Modal>
+    );
   if (policy?.githubOnly) {
-    return <Modal title="登录 Togedoc" onClose={close}>
-      {policy.githubLogin ? <button type="button" className="primary full" onClick={githubLogin}>使用 GitHub 登录或注册</button>
-        : <p role="alert">GitHub 登录暂不可用，请联系管理员。</p>}
-    </Modal>;
+    return wrap("登录 Togedoc", "使用 GitHub 账号快速登录或创建工作台",
+      <div className="form auth-form-stack">
+        {policy.githubLogin ? <button type="button" className="primary full" onClick={githubLogin}>使用 GitHub 登录或注册</button>
+          : <p role="alert" className="form-error">GitHub 登录暂不可用，请联系管理员。</p>}
+      </div>
+    );
   }
-  return (
-    <Modal
-      title={mode === "register" ? "创建账号" : "欢迎回来"}
-      onClose={close}
-    >
-      <form onSubmit={submit} className="form">
+  return wrap(
+    mode === "register" ? "创建账号" : "欢迎回来",
+    mode === "register" ? "创建一个新的 Togedoc 工作台账号" : "登录以继续你的协作与文档编辑",
+      <form onSubmit={submit} className="form auth-form-stack">
         {mode === "register" && <label>头像（选填）<input name="picture" type="file" accept="image/jpeg,image/png,image/webp" /></label>}
         {mode === "register" && (
           <label>
@@ -325,28 +417,35 @@ function Auth({
           />
         </label>
         {mode==="register" && policy?.inviteOnly && <label>注册邀请码<input name="inviteCode" autoComplete="off" autoCapitalize="characters" spellCheck={false} required maxLength={48} placeholder="输入站点管理员提供的邀请码"/></label>}
-        {purpose && <div className="local-challenge">
-          {challenge && <div key={challenge}>
-            <img width="230" height="75" src={`/api/auth/human/${purpose}/${challenge}/image`} alt="六位数字验证码"/>
-            <details><summary>听验证码（英语数字）</summary><audio controls preload="none" src={`/api/auth/human/${purpose}/${challenge}/audio`}/></details>
-            <label>人机验证<input name="answer" inputMode="numeric" maxLength={6} pattern="[0-9]{6}" required={purpose !== "email"} autoComplete="off" placeholder="输入图中的六位数字"/></label>
+        {purpose && <div className="captcha-card">
+          <div className="captcha-top">
+            <span className="captcha-label">人机验证</span>
+            <button type="button" className="captcha-refresh" onClick={()=>setChallengeVersion(n=>n+1)}>
+              <RefreshCw size={13} aria-hidden="true" />换一张
+            </button>
+          </div>
+          {challengeError && <p className="form-error" role="alert">{challengeError}</p>}
+          {challenge && <div key={challenge} className="captcha-body">
+            <div className="captcha-media">
+              <img className="captcha-image" width="230" height="75" src={"/api/auth/human/"+purpose+"/"+challenge+"/image"} alt="六位数字验证码"/>
+              <input className="captcha-input" aria-label="人机验证" name="answer" required={purpose !== "email"} pattern="[0-9]{6}" inputMode="numeric" maxLength={6} placeholder="6 位数字" autoComplete="off"/>
+            </div>
+            <details className="captcha-audio"><summary><Volume2 size={13} aria-hidden="true" />听验证码（英语数字）</summary><audio controls preload="none" src={"/api/auth/human/"+purpose+"/"+challenge+"/audio"}/></details>
           </div>}
-          {challengeError && <p role="alert">{challengeError}</p>}
-          <button type="button" className="text-button" onClick={()=>setChallengeVersion(n=>n+1)}>换一张</button>
         </div>}
         {mode==="register" && policy?.emailVerification && <>
           <label>邮箱验证码<input name="emailCode" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required /></label>
           <button className="secondary" type="button" disabled={sending || policy.registrationClosed} onClick={e=>void sendCode(e.currentTarget.form!)}>{sending ? "发送中…" : "发送验证码"}</button>
-          {mailStatus && <p role="status">{mailStatus}</p>}
+          {mailStatus && <p role="status" className="auth-hint">{mailStatus}</p>}
         </>}
         {mode==="register" && policy?.registrationClosed && <p className="form-error">目前已暂停新账号注册。</p>}
-        {mode==="register" && !policy && error && <button className="secondary" type="button" onClick={()=>setRetry(n=>n+1)}>重新获取注册设置</button>}
+        {!policy && error && <button className="secondary" type="button" onClick={()=>setRetry(n=>n+1)}>重新获取注册设置</button>}
         {error && <p className="form-error">{error}</p>}
         <button className="primary full" disabled={busy || !policy || (!!purpose && purpose !== "email" && !challenge) || (mode==="register" && policy.registrationClosed)}>
           {busy ? <Loader2 size={17} className="spin" /> : null}
           {mode === "register" ? "创建账号" : "登录"}
         </button>
-        {policy?.githubLogin && <button type="button" className="secondary full" onClick={githubLogin}>使用 GitHub 登录</button>}
+        {policy?.githubLogin && <><div className="auth-divider"><span>或</span></div><button type="button" className="secondary full" onClick={githubLogin}>使用 GitHub 登录</button></>}
         <p className="form-switch">
           {mode === "register" ? "已经有账号？" : "还没有账号？"}
           <button
@@ -360,6 +459,5 @@ function Auth({
           </button>
         </p>
       </form>
-    </Modal>
   );
 }

@@ -1,0 +1,85 @@
+#!/bin/sh
+# Togedoc Linux installer. Appended payloads are selected by CPU and verified before extraction.
+set -eu
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+umask 022
+version='@VERSION@'
+case "${1:-}" in
+  -h|--help)
+    echo "sudo sh $0 [--name 'Your organization'] [--origin https://docs.example.org] [--port 5180]"
+    echo "Check this installer without installing: sh $0 --check"
+    echo "To upgrade, run the new installer after backing up /var/lib/togedoc and /etc/togedoc."
+    exit 0 ;;
+esac
+case "$(uname -m)" in
+  x86_64|amd64) start=@X64_START@; size=@X64_SIZE@; digest='@X64_SHA@' ;;
+  aarch64|arm64) start=@ARM64_START@; size=@ARM64_SIZE@; digest='@ARM64_SHA@' ;;
+  *) echo 'Supported processors: x86_64 and aarch64.' >&2; exit 2 ;;
+esac
+if [ "${1:-}" != --check ]; then
+  [ "$(uname -s)" = Linux ] || { echo 'Run this installer on Linux.' >&2; exit 2; }
+  [ "$(id -u)" = 0 ] || { echo "Run sudo sh $0 to install Togedoc." >&2; exit 1; }
+  [ -d /run/systemd/system ] || { echo 'Requires systemd. Use the portable archive or Docker otherwise.' >&2; exit 1; }
+  if [ -e /usr/bin/togedoc ] || [ -e /usr/lib/systemd/system/togedoc.service ] || [ -e /lib/systemd/system/togedoc.service ]; then
+    echo 'A distribution package is installed. Upgrade with the same package type.' >&2; exit 1
+  fi
+fi
+temp=$(mktemp -d /tmp/togedoc-setup.XXXXXXXX)
+stage=''
+cleanup() { rm -rf "$temp"; if [ -n "$stage" ]; then rm -rf "$stage"; fi; }
+trap cleanup EXIT
+trap 'exit 1' INT TERM
+tail -c "+$start" "$0" | head -c "$size" > "$temp/server.tar.gz"
+test "$(wc -c < "$temp/server.tar.gz")" -eq "$size"
+test "$(sha256sum "$temp/server.tar.gz" | cut -d' ' -f1)" = "$digest" || { echo 'Installation archive failed verification.' >&2; exit 1; }
+if [ "${1:-}" = --check ]; then
+  tar -tzf "$temp/server.tar.gz" >/dev/null
+  echo 'Togedoc Linux payload OK'
+  exit 0
+fi
+root=/opt/togedoc-server
+if [ -L "$root" ] || { [ -d "$root" ] && [ ! -f "$root/.installed-by-togedoc" ]; }; then
+  echo "Unexpected existing path $root, refusing to overwrite." >&2; exit 1
+fi
+if [ ! -d "$root" ]; then
+  for name in /usr/local/bin/togedoc /etc/systemd/system/togedoc.service; do
+    if [ -e "$name" ] || [ -L "$name" ]; then echo "Refusing to overwrite $name." >&2; exit 1; fi
+  done
+fi
+install -d -m 0755 -o root -g root "$root" "$root/releases" /usr/local/bin
+touch "$root/.installed-by-togedoc"
+stage=$(mktemp -d "$root/releases/$version.XXXXXXXX")
+tar -xzf "$temp/server.tar.gz" -C "$stage" --no-same-owner --strip-components=1
+chmod 0755 "$stage"
+chmod -R a+rX,go-w "$stage"
+# Test the runtime and validate user input before changing a running service.
+"$stage/python/bin/python3" -I -B "$stage/linux-config.py" "$@" > /dev/null
+(cd "$stage" && ./python/bin/python3 -I -B -c 'import sys; sys.path[:0] = [".","vendor"]; from python_server.app import create_app')
+previous=$(readlink "$root/current" || true)
+if [ -n "$previous" ]; then systemctl stop togedoc.service; fi
+installed=$stage
+stage=''
+link_release() {
+  ln -s "$1" "$root/.next.$$"
+  mv -Tf "$root/.next.$$" "$root/current"
+}
+link_release "$installed"
+# Service files are kept with each revision so a failed upgrade can roll back.
+install_units() {
+  install -m 0755 "$root/current/linux/cli.sh" /usr/local/bin/togedoc
+  install -m 0644 "$root/current/linux/togedoc.service" /etc/systemd/system/togedoc.service
+}
+install_units
+if ! sh "$root/current/linux/provision.sh" "$@" || ! sh "$root/current/linux/activate.sh"; then
+  if [ -n "$previous" ]; then
+    systemctl stop togedoc.service || true
+    link_release "$previous"
+    install_units
+    systemctl daemon-reload
+    systemctl restart togedoc.service
+    echo 'Previous program files restored. Check service logs before retrying.' >&2
+  fi
+  exit 1
+fi
+echo "Togedoc Server $version installed. Configuration: /etc/togedoc/config.toml"
+exit 0

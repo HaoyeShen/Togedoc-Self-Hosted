@@ -1,3 +1,4 @@
+import mimetypes
 import base64
 import errno
 import io
@@ -17,6 +18,7 @@ from collections import OrderedDict, deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
+from itertools import islice
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
@@ -24,13 +26,14 @@ import bcrypt
 import jwt
 from aiohttp import web
 
-from . import owner, personal, quota, settings
+from . import admin, owner, personal, quota, settings
 from .github_login import BASE as GITHUB_PATH, GitHubLogin
 from .email_codes import EmailCodes
 from .human_check import HumanCheck, BASE as HUMAN_PATH
 from .collab import AccessRevoked, Collaboration, FileUnavailable
 from .db import Database, encode, now, uid
 from .formats import EXTENSIONS, IMPORT_EXTENSIONS, MIME, export_file, import_file
+from .keys import SESSION_CLAIMS_KEY, SESSION_KEY, USER_KEY
 from .models import defaults, make_doc, serialize
 
 QUOTA_ERROR = '文档所有者的云存储空间不足，请清理回收站或联系管理员提高账号上限'
@@ -86,12 +89,12 @@ ISSUER_CAN_SHARE = """EXISTS (
 
 
 class APIError(Exception):
-    def __init__(self, status, message):
-        self.status, self.message = status, message
+    def __init__(self, status, message, code=None):
+        self.status, self.message, self.code = status, message, code
 
 
-def fail(status, message):
-    raise APIError(status, message)
+def fail(status, message, code=None):
+    raise APIError(status, message, code)
 
 
 def string(value, minimum=1, maximum=120, trim=True):
@@ -129,10 +132,92 @@ def safe_user(user):
     return dict(id=user['id'], name=user['name'], avatar=user.get('avatar',''), email='本地体验账户' if user['demo'] else user['email'], demo=bool(user['demo']))
 
 
-def file_info(file):
+_SHEET_PREVIEW_CELLS = tuple(f'{c}{r}' for c in 'ABCD' for r in range(1, 5))
+_SAFE_LINK_RE = re.compile(r'^(https?://|mailto:)', re.I)
+_SAFE_IMAGE_DATA_RE = re.compile(r'^data:image/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$')
+_LIST_FILE_COLS = (
+    "f.id,f.team_id,f.owner_id,f.parent_id,f.name,f.type,f.engine,"
+    "CASE WHEN f.type IN ('folder','board') OR f.deleted=1 THEN '{}' ELSE f.content END AS content,"
+    "f.original_path,f.original_bytes,f.deleted,f.auto_save,f.office_revision,f.created_at,f.updated_at"
+)
+_APP_CSP = (
+    "base-uri 'none'; object-src 'none'; frame-ancestors 'none'; script-src-attr 'none'; "
+    "img-src 'self' data: blob:; media-src 'self' data: blob:; form-action 'self' https://github.com"
+)
+
+
+def _word_preview_lines(nodes):
+    if not isinstance(nodes, list):
+        return
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        children = node.get('content')
+        if not isinstance(children, list):
+            continue
+        if node.get('type') not in ('paragraph', 'heading', 'codeBlock'):
+            yield from _word_preview_lines(children)
+            continue
+
+        line = ''
+        for child in children:
+            text = child.get('text') if isinstance(child, dict) else None
+            if isinstance(text, str):
+                line += text[:160 - len(line)]
+                if len(line) == 160:
+                    break
+        if line.strip():
+            yield line
+
+
+def _compact_preview(kind, raw):
+    if kind in ('folder', 'board') or not raw:
+        return {}
+    try:
+        parsed = json.loads(raw) if isinstance(raw, str) else raw
+    except (ValueError, TypeError):
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    if kind == 'python':
+        return {'source': str(parsed.get('source') or '')[:320]}
+    if kind == 'word':
+        lines = islice(_word_preview_lines(parsed.get('content')), 3)
+        return {'type': 'doc', 'content': [
+            {'type': 'paragraph', 'content': [{'type': 'text', 'text': line}]} for line in lines
+        ]}
+    if kind == 'sheet':
+        cells = parsed.get('cells')
+        if not isinstance(cells, dict):
+            return {'cells': {}}
+        return {'cells': {key: str(cells[key])[:80] for key in _SHEET_PREVIEW_CELLS if key in cells}}
+    if kind == 'slide':
+        slides = parsed.get('slides')
+        if not isinstance(slides, list) or not slides:
+            return {'slides': []}
+        first = slides[0] if isinstance(slides[0], dict) else {}
+        summary = {
+            'title': str(first.get('title') or '')[:120],
+            'subtitle': str(first.get('subtitle') or '')[:240],
+        }
+        for key in ('color', 'titleColor', 'bodyColor'):
+            if isinstance(first.get(key), str):
+                summary[key] = first[key][:32]
+        count = min(len(slides), 200)
+        return {'slides': [summary] + [{} for _ in range(count - 1)]}
+    if kind == 'mind':
+        nodes = parsed.get('nodes')
+        if not isinstance(nodes, list):
+            return {'nodes': []}
+        return {'nodes': [{'label': str(n.get('label') or '')[:80]} for n in nodes[:4] if isinstance(n, dict)]}
+    return {}
+
+
+def file_info(file, *, compact=False):
     result = {k:v for k,v in file.items() if k not in ('ystate','binary_path','original_path','content')}
-    result.update(hasOriginal=bool(file.get('original_path')), preview=json.loads(file.get('content') or '{}'), favorite=bool(file.get('favorite')))
-    if file['type']=='python': result['preview']={'source':result['preview'].get('source','')[:320]}
+    preview = _compact_preview(file['type'], file.get('content')) if compact else json.loads(file.get('content') or '{}')
+    result.update(hasOriginal=bool(file.get('original_path')), preview=preview, favorite=bool(file.get('favorite')))
+    if not compact and file['type']=='python': result['preview']={'source':result['preview'].get('source','')[:320]}
     return result
 
 
@@ -168,6 +253,10 @@ class Service:
         return (self.registration_mode in ('local','github-and-email') and self.email_codes.enabled
                 and all(os.getenv(k) for k in ('SMTP_HOST','SMTP_USER','SMTP_PASSWORD','SMTP_FROM')))
 
+    @property
+    def secure_cookies(self):
+        return os.getenv('COOKIE_SECURE') == 'true' or self.github.origin.startswith('https://')
+
     def user_id(self, request):
         try:
             token = jwt.decode(request.cookies.get('togedoc_session',''), self.db.secret, algorithms=['HS256'],
@@ -182,8 +271,8 @@ class Service:
                                 AND NOT EXISTS (SELECT 1 FROM revoked_sessions WHERE session_key=?)''',
                              (token['sub'],token.get('epoch',0),key))
             if user:
-                request['session_claims']=token
-                request['session_key']=key
+                request[SESSION_CLAIMS_KEY]=token
+                request[SESSION_KEY]=key
                 return user['id']
             return None
         except jwt.PyJWTError: return None
@@ -194,13 +283,13 @@ class Service:
                     epoch=user.get('session_epoch',0),exp=int(time.time())+7*86400)
         if email_proof: claims['email_proof']=email_proof
         token=jwt.encode(claims,self.db.secret,algorithm='HS256')
-        result.set_cookie('togedoc_session',token,max_age=7*86400,httponly=True,samesite='Lax',secure=os.getenv('COOKIE_SECURE')=='true',path='/')
+        result.set_cookie('togedoc_session',token,max_age=7*86400,httponly=True,samesite='Lax',secure=self.secure_cookies,path='/')
         return result
 
     async def body(self, request):
         if (request.content_length or 0)>3*1024*1024: fail(413,'请求内容过大')
         value=await request.json()
-        if 'user' in request and self.user_id(request)!=request['user']['id']: fail(401,'请重新登录')
+        if USER_KEY in request and self.user_id(request)!=request[USER_KEY]['id']: fail(401,'请重新登录')
         if not isinstance(value,dict): fail(400,'参数格式不正确')
         return value
 
@@ -334,8 +423,8 @@ class Service:
         if route=='logout':
             user=self.user_id(request)
             if user:
-                key=request['session_key']
-                claims=request['session_claims']
+                key=request[SESSION_KEY]
+                claims=request[SESSION_CLAIMS_KEY]
                 with self.db.transaction():
                     self.db.execute('DELETE FROM revoked_sessions WHERE expires<=?',(int(time.time()),))
                     self.db.execute('INSERT OR IGNORE INTO revoked_sessions VALUES(?,?)',(key,claims['exp']))
@@ -405,10 +494,10 @@ class Service:
         return dict(user=safe_user(user),storage=storage,storageLimitLabel=storage['limitLabel'],teams=self.db.all('SELECT t.*,m.role FROM teams t JOIN members m ON t.id=m.team_id WHERE m.user_id=?',(user['id'],)),office=False,demoEnabled=self.demo)
 
     async def me(self, request):
-        return response(self.account_summary(request['user']))
+        return response(self.account_summary(request[USER_KEY]))
 
     async def profile(self, request):
-        user = request['user']
+        user = request[USER_KEY]
         if request.method == 'GET':
             return response(dict(user=safe_user(user),passwordLogin=bool(user['password']),emailVerification=self.email_codes.enabled,githubEmailVerification=self.github_bound and not self.email_codes.enabled))
         body = await self.body(request)
@@ -451,21 +540,30 @@ class Service:
             if updates: self.db.update('users',user['id'],updates)
         if changing:
             self.email_codes.pending.pop(subject,None)
-            self.github.email_proofs.pop(request['session_claims'].get('email_proof'),None)
+            self.github.email_proofs.pop(request[SESSION_CLAIMS_KEY].get('email_proof'),None)
         return response({'user':safe_user({**current,**updates})})
 
     async def teams(self, request):
         body=await self.body(request)
-        return response({'id':self.create_team(request['user']['id'],string(body.get('name'),1,60))})
+        return response({'id':self.create_team(request[USER_KEY]['id'],string(body.get('name'),1,60))})
 
     async def team_resource(self, request):
-        team,user=request.match_info['id'],request['user']['id']; resource=request.match_info['resource']
-        self.member(team,user)
+        team,user=request.match_info['id'],request[USER_KEY]['id']; resource=request.match_info['resource']
+        caller=self.member(team,user)
         if resource=='files':
-            files=self.db.all('SELECT f.*,v.file_id AS favorite FROM files f LEFT JOIN favorites v ON f.id=v.file_id AND v.user_id=? WHERE f.team_id=? ORDER BY f.updated_at DESC',(user,team))
-            return response([file_info(file) for file in files])
+            files=self.db.all(f'SELECT {_LIST_FILE_COLS},v.file_id AS favorite FROM files f LEFT JOIN favorites v ON f.id=v.file_id AND v.user_id=? WHERE f.team_id=? ORDER BY f.updated_at DESC',(user,team))
+            return response([file_info(file, compact=True) for file in files])
         if resource=='members':
-            return response(self.db.all('SELECT u.id,u.name,u.avatar,u.email,u.demo,m.role FROM members m JOIN users u ON u.id=m.user_id WHERE m.team_id=?',(team,)))
+            rows=self.db.all('SELECT u.id,u.name,u.avatar,u.email,u.demo,m.role FROM members m JOIN users u ON u.id=m.user_id WHERE m.team_id=?',(team,))
+            is_admin=caller['role'] in ('owner','admin')
+            formatted=[]
+            for m in rows:
+                info=safe_user(m)
+                if not is_admin and m['id']!=user:
+                    info['email']=''
+                info['role']=m['role']
+                formatted.append(info)
+            return response(formatted)
         if resource=='activity':
             return response(self.db.all('SELECT e.*,u.name FROM events e LEFT JOIN users u ON e.user_id=u.id WHERE e.team_id=? ORDER BY e.created_at DESC LIMIT 30',(team,)))
         fail(404,'接口不存在')
@@ -475,7 +573,7 @@ class Service:
         role=None
         if request.method=='PATCH':
             body=await self.body(request); role=choice(body.get('role'),('admin','editor','viewer'))
-        self.member(team,request['user']['id'],admin=True)
+        self.member(team,request[USER_KEY]['id'],admin=True)
         with self.db.transaction():
             member=self.db.one('SELECT role FROM members WHERE team_id=? AND user_id=?',(team,target))
             if member and member['role']=='owner': fail(403,'不能修改或移除所有者')
@@ -489,7 +587,7 @@ class Service:
         return response()
 
     async def shared(self, request):
-        return response([file_info(f) for f in self.db.all('SELECT f.*,a.role AS permission FROM files f JOIN access a ON f.id=a.file_id WHERE a.user_id=? AND f.deleted=0',(request['user']['id'],))])
+        return response([file_info(f, compact=True) for f in self.db.all(f'SELECT {_LIST_FILE_COLS},a.role AS permission FROM files f JOIN access a ON f.id=a.file_id WHERE a.user_id=? AND f.deleted=0',(request[USER_KEY]['id'],))])
 
     def parent(self, parent, user, team, current=None):
         if parent is None: return
@@ -527,6 +625,8 @@ class Service:
             for slide in slides:
                 key=string(slide.get('id'),1,80)
                 require(key not in ids and isinstance(slide.get('title'),str) and isinstance(slide.get('subtitle',''),str))
+                if 'image' in slide and slide['image'] and (not isinstance(slide['image'],str) or not _SAFE_IMAGE_DATA_RE.fullmatch(slide['image'])):
+                    slide.pop('image', None)
                 ids.add(key)
             return {'slides':slides}
         if kind=='sheet':
@@ -548,13 +648,27 @@ class Service:
                 require(isinstance(node,dict) and depth<48 and count<=30000 and isinstance(node.get('type'),str))
                 children=node.get('content',[])
                 require(isinstance(children,list))
-                if node['type']=='text': require(isinstance(node.get('text'),str))
+                if node['type']=='text':
+                    require(isinstance(node.get('text'),str))
+                    if isinstance(node.get('marks'),list):
+                        cleaned=[]
+                        for mark in node['marks']:
+                            if not isinstance(mark,dict) or not isinstance(mark.get('type'),str): continue
+                            if mark['type']=='link':
+                                href=(mark.get('attrs') or {}).get('href') if isinstance(mark.get('attrs'),dict) else None
+                                if not isinstance(href,str) or not _SAFE_LINK_RE.match(href.strip()): continue
+                            cleaned.append(mark)
+                        node['marks']=cleaned
+                elif node['type']=='image':
+                    src=(node.get('attrs') or {}).get('src') if isinstance(node.get('attrs'),dict) else None
+                    if not isinstance(src,str) or not _SAFE_IMAGE_DATA_RE.fullmatch(src):
+                        node['type']='paragraph'; node.pop('attrs',None); node['content']=[]
                 stack.extend((child,depth+1) for child in children)
             return {'type':'doc','content':model['content']}
         fail(400,'此类型不支持生成文件')
 
     async def new_file(self, request):
-        b=await self.body(request); user=request['user']['id']; team=string(b.get('teamId'))
+        b=await self.body(request); user=request[USER_KEY]['id']; team=string(b.get('teamId'))
         self.member(team,user,True); parent=b.get('parentId'); self.parent(parent,user,team)
         kind=choice(b.get('type'),('word','sheet','slide','mind','board','python','folder')); name=string(b.get('name'))
         template=boolean(b.get('template',False))
@@ -574,7 +688,7 @@ class Service:
         return response(file_info(file))
 
     async def file_resource(self, request):
-        user,key=request['user']['id'],request.match_info['id']
+        user,key=request[USER_KEY]['id'],request.match_info['id']
         if request.method in ('GET','HEAD'): return response(file_info(self.file(key,user)))
         b=await self.body(request)
         with self.db.transaction():
@@ -599,7 +713,7 @@ class Service:
         return response()
 
     async def purge(self, request):
-        user, key = request['user']['id'], request.match_info['id']
+        user, key = request[USER_KEY]['id'], request.match_info['id']
         with self.db.transaction():
             if self.user_id(request)!=user: fail(401,'请重新登录')
             file = self.file(key, user, True, True)
@@ -629,7 +743,7 @@ class Service:
         role=None
         if request.method=='PATCH':
             b=await self.body(request); role=choice(b.get('role'),('view','edit'))
-        file=self.file(request.match_info['id'],request['user']['id'],True)
+        file=self.file(request.match_info['id'],request[USER_KEY]['id'],True)
         if request.method in ('GET','HEAD'): return response(self.db.all('SELECT u.id,u.name,u.demo,a.role FROM access a JOIN users u ON u.id=a.user_id WHERE a.file_id=?',(file['id'],)))
         target=request.match_info['uid']
         with self.db.transaction():
@@ -642,14 +756,14 @@ class Service:
         await self.collab.refresh_access(file['id'],target); return response()
 
     async def favorite(self, request):
-        key,user=request.match_info['id'],request['user']['id']; self.file(key,user)
+        key,user=request.match_info['id'],request[USER_KEY]['id']; self.file(key,user)
         prior=self.db.one('SELECT * FROM favorites WHERE file_id=? AND user_id=?',(key,user))
         if prior: self.db.execute('DELETE FROM favorites WHERE file_id=? AND user_id=?',(key,user))
         else: self.db.insert('favorites',dict(file_id=key,user_id=user))
         return response({'favorite':not prior})
 
     async def duplicate(self, request):
-        user=request['user']['id']; key=request.match_info['id']
+        user=request[USER_KEY]['id']; key=request.match_info['id']
         with self.db.transaction():
             if self.user_id(request)!=user: fail(401,'请重新登录')
             f=self.file(key,user); self.member(f['team_id'],user,True)
@@ -660,7 +774,7 @@ class Service:
         return response(file_info(created))
 
     async def upload(self, request):
-        user=request['user']['id']
+        user=request[USER_KEY]['id']
         reader=await request.multipart(); fields={}; data=None; filename=''
         total=0
         async for part in reader:
@@ -691,7 +805,7 @@ class Service:
         if ext not in IMPORT_EXTENSIONS:
             fail(400,'不支持的文件格式')
         if not quota.check_fit(self.db,user,len(data)):
-            fail(507,QUOTA_ERROR)
+            fail(507,QUOTA_ERROR,code=quota.FULL)
         try: kind,content=await asyncio.to_thread(import_file,data,filename)
         except Exception:
             logging.exception('Office import failed'); fail(400,'无法读取此文件，请确认文件格式正确且未加密')
@@ -699,14 +813,13 @@ class Service:
         self.member(team,user,True)
         self.parent(parent,user,team)
         try:
-            content_text=encode(content)
-            ystate=make_doc(kind,content).get_update()
+            content_text,ystate=await asyncio.to_thread(lambda: (encode(content), make_doc(kind,content).get_update()))
         except (ValueError,TypeError,KeyError):
             logging.exception('Imported document serialization failed')
             fail(400,'无法读取此文件，请确认文件格式正确且未加密')
         projected=len(data)+len(content_text.encode('utf-8'))+len(ystate)
         if not quota.check_fit(self.db,user,projected):
-            fail(507,QUOTA_ERROR)
+            fail(507,QUOTA_ERROR,code=quota.FULL)
         name=Path(filename).stem[:120] or '未命名文件'
         files_root=(self.db.directory/'files').resolve()
         path=(files_root/(uid()+'-original'+ext)).resolve()
@@ -744,7 +857,7 @@ class Service:
         return response(file_info(file))
 
     async def download(self, request):
-        file=self.file(request.match_info['id'],request['user']['id'])
+        file=self.file(request.match_info['id'],request[USER_KEY]['id'])
         if file['type']=='folder': fail(400,'文件夹不支持下载')
         original=request.query.get('original')=='1' and file['original_path']
         if original:
@@ -761,22 +874,52 @@ class Service:
             content=serialize(file['type'],room.doc) if room else json.loads(file['content'])
             data=await asyncio.to_thread(export_file,file['type'],content)
             ext='.'+EXTENSIONS[file['type']]; content_type=MIME[file['type']]
-        if self.user_id(request)!=request['user']['id']: fail(401,'请重新登录')
-        self.file(file['id'],request['user']['id'])
+        if self.user_id(request)!=request[USER_KEY]['id']: fail(401,'请重新登录')
+        self.file(file['id'],request[USER_KEY]['id'])
         filename = file['name'] if file['name'].lower().endswith(ext.lower()) else file['name']+ext
         return web.Response(body=data,content_type=content_type,headers={'Content-Disposition':"attachment; filename*=UTF-8''"+quote(filename,safe='')})
 
     async def office(self, request):
-        self.file(request.match_info['id'],request['user']['id']); fail(400,'完整 Office 编辑服务尚未启用')
+        self.file(request.match_info['id'],request[USER_KEY]['id']); fail(400,'完整 Office 编辑服务尚未启用')
 
     async def comments(self, request):
         b=await self.body(request) if request.method in ('POST','PATCH') else None
-        user,key=request['user']['id'],request.match_info['id']; file=self.file(key,user,request.method=='PATCH')
-        if request.method in ('GET','HEAD'): return response(self.db.all('SELECT c.*,u.name FROM comments c JOIN users u ON c.user_id=u.id WHERE c.file_id=? ORDER BY c.created_at',(key,)))
+        user,key=request[USER_KEY]['id'],request.match_info['id']
+        if request.method in ('GET','HEAD'):
+            self.file(key,user,False)
+            return response(self.db.all('SELECT c.*,u.name FROM comments c JOIN users u ON c.user_id=u.id WHERE c.file_id=? ORDER BY c.created_at',(key,)))
         if request.method=='POST':
-            self.db.insert('comments',dict(id=uid(),file_id=key,user_id=user,body=string(b.get('body'),1,3000),created_at=now()))
+            file=self.file(key,user,False)
+            cid=uid()
+            self.db.insert('comments',dict(id=cid,file_id=key,user_id=user,body=string(b.get('body'),1,3000),created_at=now()))
             self.event(file['team_id'],user,f'评论了「{file["name"]}」')
-        else: self.db.execute('UPDATE comments SET resolved=? WHERE id=? AND file_id=?',(int(boolean(b.get('resolved'))),request.match_info['cid'],key))
+            return response(dict(id=cid))
+        cid=request.match_info['cid']
+        if request.method=='DELETE':
+            file=self.file(key,user,False)
+            row=self.db.one('SELECT * FROM comments WHERE id=? AND file_id=?',(cid,key))
+            if not row: fail(404,'评论不存在')
+            member=self.db.one('SELECT role FROM members WHERE team_id=? AND user_id=?',(file['team_id'],user))
+            role=member['role'] if member else None
+            if row['user_id']!=user and file['owner_id']!=user and role not in ('owner','admin'):
+                fail(403,'只能删除自己发表的评论')
+            self.db.execute('DELETE FROM comments WHERE id=? AND file_id=?',(cid,key))
+            return response()
+        # PATCH: support editing own comment body and/or toggling resolved status (requires edit permission)
+        row=self.db.one('SELECT * FROM comments WHERE id=? AND file_id=?',(cid,key))
+        if 'body' in b and 'resolved' not in b:
+            self.file(key,user,False)
+            if not row: fail(404,'评论不存在')
+            if row['user_id']!=user: fail(403,'只能编辑自己发表的评论')
+            self.db.execute('UPDATE comments SET body=? WHERE id=? AND file_id=?',(string(b.get('body'),1,3000),cid,key))
+            return response()
+        self.file(key,user,True)
+        if not row: fail(404,'评论不存在')
+        if 'body' in b:
+            if row['user_id']!=user: fail(403,'只能编辑自己发表的评论')
+            self.db.execute('UPDATE comments SET body=?,resolved=? WHERE id=? AND file_id=?',(string(b.get('body'),1,3000),int(boolean(b.get('resolved'))),cid,key))
+        else:
+            self.db.execute('UPDATE comments SET resolved=? WHERE id=? AND file_id=?',(int(boolean(b.get('resolved'))),cid,key))
         return response()
 
     def version(self, file, user, label):
@@ -785,7 +928,7 @@ class Service:
     async def versions(self, request):
         vid=request.match_info.get('vid')
         b=await self.body(request) if not vid and request.method=='POST' else None
-        user,key=request['user']['id'],request.match_info['id']; file=self.file(key,user,request.method=='POST')
+        user,key=request[USER_KEY]['id'],request.match_info['id']; file=self.file(key,user,request.method=='POST')
         if not vid:
             if request.method in ('GET','HEAD'): return response(self.db.all('SELECT v.id,v.label,v.created_at,u.name FROM versions v LEFT JOIN users u ON v.user_id=u.id WHERE v.file_id=? ORDER BY v.created_at DESC LIMIT 80',(key,)))
             label=string(b.get('label') or '手动保存的版本',0,80) or '手动保存的版本'
@@ -838,7 +981,7 @@ class Service:
         self.db.execute(f'UPDATE links SET revoked=1 WHERE team_id=? AND created_by=? AND revoked=0{scope} AND NOT {ISSUER_CAN_SHARE}',args)
 
     async def links(self, request):
-        user=request['user']['id']; key=request.match_info.get('id')
+        user=request[USER_KEY]['id']; key=request.match_info.get('id')
         if key:
             link=self.db.one('SELECT * FROM links WHERE id=?',(key,))
             if not link: fail(404,'链接不存在')
@@ -884,10 +1027,15 @@ class Service:
 
 def create_app():
     service=Service()
+    console = admin.Console(service)
+    console_paths = ('/admin', '/admin/', '/admin/index.html', admin.API)
+
     @web.middleware
     async def middleware(request, handler):
         try:
-            if service.owner.maintenance and request.path not in (owner.PATH, owner.PATH+'/key'):
+            # Operators need the console and its local assets to end maintenance.
+            if (service.owner.maintenance and request.path not in (owner.PATH, owner.PATH+'/key', '/favicon.svg', *console_paths)
+                    and not request.path.startswith('/assets/')):
                 if request.path == '/api/health':
                     return web.json_response({'ok':False, 'maintenance':True}, status=503,
                                              headers={'X-Togedoc-Maintenance':'1','Cache-Control':'no-store'})
@@ -908,16 +1056,21 @@ def create_app():
                 if not (request.path in ('/api/health','/api/bootstrap') or request.path.startswith('/api/auth/')):
                     user=service.db.one('SELECT * FROM users WHERE id=?',(service.user_id(request),))
                     if not user: fail(401,'请先登录')
-                    request['user']=user
+                    request[USER_KEY]=user
             result=await handler(request)
-        except APIError as exc: result=web.json_response({'error':exc.message},status=exc.status,dumps=encode)
+        except APIError as exc:
+            payload = {'error': exc.message}
+            if exc.code:
+                payload['code'] = exc.code
+            result = web.json_response(payload, status=exc.status, dumps=encode)
         except (json.JSONDecodeError,UnicodeError,KeyError,TypeError,ValueError) as exc:
             logging.warning('Invalid request: %s',type(exc).__name__)
             result=web.json_response({'error':'参数或文件格式不正确'},status=400,dumps=encode)
         except web.HTTPException as exc: result=exc
         except sqlite3.IntegrityError as exc:
             full = str(exc) == quota.FULL
-            result=web.json_response({'error':QUOTA_ERROR if full else '数据已存在，请刷新后重试'},status=507 if full else 409,dumps=encode)
+            payload = {'error':QUOTA_ERROR,'code':quota.FULL} if full else {'error':'数据已存在，请刷新后重试'}
+            result=web.json_response(payload,status=507 if full else 409,dumps=encode)
         except sqlite3.OperationalError as exc:
             logging.exception('Database operational failure')
             detail = str(exc).lower()
@@ -938,16 +1091,26 @@ def create_app():
                 "img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; "
                 "style-src 'self' 'unsafe-inline'; form-action 'self'")
             if request.path.startswith('/api/'): result.headers['Cache-Control']='no-store'
+            if request.path in console_paths:
+                result.headers['Cache-Control'] = 'no-store'
+                result.headers['Content-Security-Policy'] = (
+                    "default-src 'none'; script-src 'self'; connect-src 'self'; "
+                    "img-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                    "base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'")
+                result.headers['Cross-Origin-Opener-Policy'] = 'same-origin'
+                result.headers['Cross-Origin-Resource-Policy'] = 'same-origin'
+
         return result
     app=web.Application(middlewares=[middleware],client_max_size=26*1024*1024)
     personal.register(app,service)
     quota.install(service.db)
+    app.router.add_post(admin.API, console.handle)
     app.router.add_post(owner.PATH,service.owner.handle)
     app.router.add_get(owner.PATH+'/key',service.owner.public_key)
     index=Path(os.getenv('DIST_DIR','dist'))/'index.html'
     entry_match=re.search(r'<script(?=[^>]*\btype="module")[^>]*src="(/assets/[^"]+)"',index.read_text(encoding='utf-8')) if index.exists() else None
     def site_policy():
-        return dict(ok=True, selfHosted=True, localCaptcha=service.registration_mode=='local', githubBound=service.github_bound, githubOnly=service.registration_mode in ('github','github-and-email') and not service.verified_email_open, emailCaptcha=service.verified_email_open, humanVerification=service.registration_mode != 'legacy', githubLogin=service.github.enabled, entry=entry_match.group(1) if entry_match else None, office=False, demo=service.demo and not service.owner.invite_only and not service.owner.registration_closed, emailVerification=service.email_codes.enabled, inviteOnly=service.owner.invite_only, registrationClosed=service.owner.registration_closed, secureCookies=os.getenv('COOKIE_SECURE') == 'true')
+        return dict(ok=True, selfHosted=True, organization=settings.organization_name(), localCaptcha=service.registration_mode=='local', githubBound=service.github_bound, githubOnly=service.registration_mode in ('github','github-and-email') and not service.verified_email_open, emailCaptcha=service.verified_email_open, humanVerification=service.registration_mode != 'legacy', githubLogin=service.github.enabled, entry=entry_match.group(1) if entry_match else None, office=False, demo=service.demo and not service.owner.invite_only and not service.owner.registration_closed, emailVerification=service.email_codes.enabled, inviteOnly=service.owner.invite_only, registrationClosed=service.owner.registration_closed, secureCookies=os.getenv('COOKIE_SECURE') == 'true')
     async def health(request):
         return response(site_policy())
     async def bootstrap(request):
@@ -1031,6 +1194,7 @@ def create_app():
     app.router.add_get('/api/files/{id}/comments',service.comments)
     app.router.add_post('/api/files/{id}/comments',service.comments)
     app.router.add_patch('/api/files/{id}/comments/{cid}',service.comments)
+    app.router.add_delete('/api/files/{id}/comments/{cid}',service.comments)
     app.router.add_get('/api/files/{id}/versions',service.versions)
     app.router.add_post('/api/files/{id}/versions',service.versions)
     app.router.add_get('/api/files/{id}/versions/{vid}',service.versions)
@@ -1043,11 +1207,31 @@ def create_app():
     app.router.add_get('/collab/{id}',service.collab.handle)
     dist=Path(os.getenv('DIST_DIR','dist')).resolve()
     async def static(request):
+        if request.path in console_paths[:3]:
+            entry = dist / 'admin' / 'index.html'
+            if not entry.is_file():
+                raise web.HTTPNotFound()
+            return web.FileResponse(entry)
+        if request.path.startswith('/admin/'):
+            raise web.HTTPNotFound()
         path=(dist/request.match_info['path']).resolve()
         if request.path.startswith(('/api/','/collab/')) or not path.is_relative_to(dist): raise web.HTTPNotFound()
         if path.is_file():
             hashed = path.parent==dist/'assets' and re.fullmatch(r'.+-[A-Za-z0-9_-]{8}\.(?:js|css|wasm|woff2)',path.name)
-            return web.FileResponse(path,headers={'Cache-Control':'public, max-age=31536000, immutable' if hashed else 'no-cache','Vary':'Accept-Encoding'})
+            headers={'Cache-Control':'public, max-age=31536000, immutable' if hashed else 'no-cache','Vary':'Accept-Encoding'}
+            if path.parent==dist/'assets' and path.suffix in ('.js','.css','.wasm','.svg'):
+                accept = request.headers.get('Accept-Encoding', '')
+                content_type = mimetypes.guess_type(path.name)[0] or 'application/octet-stream'
+                if path.suffix == '.js':
+                    content_type = 'application/javascript; charset=utf-8'
+                elif path.suffix == '.css':
+                    content_type = 'text/css; charset=utf-8'
+                for enc, ext in (('br', '.br'), ('gzip', '.gz')):
+                    if enc in accept:
+                        compressed = path.with_name(path.name + ext)
+                        if compressed.is_file():
+                            return web.FileResponse(compressed, headers={**headers, 'Content-Encoding': enc, 'Content-Type': content_type})
+            return web.FileResponse(path,headers=headers)
         if request.path.startswith('/assets/'):
             raise web.HTTPNotFound()
         if (dist/'index.html').is_file(): return web.FileResponse(dist/'index.html',headers={'Cache-Control':'no-cache'})

@@ -1,57 +1,66 @@
 # Togedoc 自部署版
 
-一套可在组织内网独立运行的协作文档软件，包含网页工作台、Python 服务端、管理控制台和 [Harness 桌面编辑器](harness/)。四部分源码均按 [ISC 许可证](LICENSE) 开放。
+在自己的服务器上运行协作文档、表格、演示文稿、思维导图、白板和 Python 工作台。每个组织自行管理账号、文件、协作、密钥、备份和安装包。首次启动没有预设用户或上游服务器，使用本地账号不依赖外部登录、授权或下载服务。
 
-**组织自己保管账号、文档、密钥和协作数据。** 首次运行不需要向作者注册、申请授权或配置外部登录服务。服务端可断网运行。Harness 默认只编辑本机文件，由用户或管理员指定组织站点后才连接。新站点没有预设账号或预置管理员。
+[下载 1.1.0](https://github.com/HaoyeShen/Togedoc-Self-Hosted/releases/tag/v1.1.0) · [部署手册](docs/DEPLOYMENT.md) · [桌面客户端](harness/README.md) · [English](docs/EN.md) · [ISC](LICENSE)
 
-[下载安装包](https://github.com/HaoyeShen/Togedoc-Self-Hosted/releases/latest) · [部署和管理](docs/DEPLOYMENT.md) · [客户端构建](harness/README.md) · [English](docs/EN.md)
+![网页工作台](docs/workspace.png)
 
-![Togedoc 工作台，支持文档、表格、演示文稿、思维导图、白板和 Python](docs/workspace.png)
+## 在 Linux 上安装组织服务
 
-## 在自己的电脑上试用
+下载 [Linux 通用安装程序](https://github.com/HaoyeShen/Togedoc-Self-Hosted/releases/download/v1.1.0/Togedoc-Server-1.1.0-Linux-Setup.run) 和 [SHA256SUMS](https://github.com/HaoyeShen/Togedoc-Self-Hosted/releases/download/v1.1.0/SHA256SUMS)，在下载目录执行以下命令。适用于有 systemd 和 glibc 的 x86-64、ARM64 主机。安装程序自带两个架构的 Python、网页和服务端依赖，自动选择架构、创建专用系统用户、注册服务并检查启动状态。
 
-在[发行页](https://github.com/HaoyeShen/Togedoc-Self-Hosted/releases/latest)下载文件名包含自己系统和处理器架构的 **Togedoc-Server** 离线包。这四个包都已内置 Python 和依赖。核对校验值后解压，在解压目录打开终端。
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+sudo sh ./Togedoc-Server-1.1.0-Linux-Setup.run
+sudo togedoc console
+```
 
-也可下载较小的 `portable.zip`，内含已构建的网页和服务端源码。首次部署时，请按[部署手册](docs/DEPLOYMENT.md#选择安装方式)准备 Docker 或 Python 3.13 和相关依赖。
+确认校验结果中所选文件显示 OK 后再安装。用最后一条命令在服务器生成一次性授权码，在同机浏览器打开 [组织控制台](http://127.0.0.1:5180/admin/)。授权码五分钟内有效。进入「邀请」生成成员邀请码，在 [工作台](http://127.0.0.1:5180/) 注册。普通账号没有站点管理权限。
 
-| 平台 | 启动服务 | 在另一个终端生成邀请码 |
+远程机器初次设置可用 `ssh -L 5180:127.0.0.1:5180 用户@服务器`。给其他设备使用前，请设置本组织的 HTTPS 地址与 [WebSocket 反向代理](docs/DEPLOYMENT.md#供团队连接)。默认服务只监听本机。Debian、Ubuntu 也可以安装对应架构的 `Togedoc-Server-*.deb`。两种安装方式任选一种。
+
+![组织控制台包含概览、成员、邀请、操作记录和站点设置](docs/console.png)
+
+控制台可查看服务与存储状态、查找或停用账号、撤销登录、调整存储上限、管理注册和邀请、切换维护模式、查看操作记录及创建数据库备份。请另外备份附件和配置。支持简体中文、繁体中文、英文、日文和深色模式。
+
+## 给成员安装桌面端
+
+[发行页](https://github.com/HaoyeShen/Togedoc-Self-Hosted/releases/tag/v1.1.0)中，`Togedoc-Harness-1.14.0` 是沿用原应用标识的升级包。请先保存文件、备份本地资料并退出旧版本。`Togedoc-Harness-Community-1.1.0` 有独立的应用标识与配置，可和原版并存。
+
+| 平台 | 原版客户端 | 并行安装的 Community 版 |
 | --- | --- | --- |
-| Linux x64 / ARM64、macOS Apple 芯片 | `./togedoc start` | `./togedoc invite` |
-| Windows x64 | `.\togedoc.cmd start` | `.\togedoc.cmd invite` |
+| macOS Intel 与 Apple 芯片 | [通用 PKG](https://github.com/HaoyeShen/Togedoc-Self-Hosted/releases/download/v1.1.0/Togedoc-Harness-1.14.0-macOS-universal.pkg) | 通用 DMG |
+| Windows x64 | [安装程序 EXE](https://github.com/HaoyeShen/Togedoc-Self-Hosted/releases/download/v1.1.0/Togedoc-Harness-1.14.0-Windows-x64.exe) | 安装程序 EXE、免安装 ZIP |
+| Debian / Ubuntu 桌面 | [x64 DEB](https://github.com/HaoyeShen/Togedoc-Self-Hosted/releases/download/v1.1.0/Togedoc-Harness-1.14.0-linux-x64.deb) · [ARM64 DEB](https://github.com/HaoyeShen/Togedoc-Self-Hosted/releases/download/v1.1.0/Togedoc-Harness-1.14.0-linux-arm64.deb) | — |
 
-打开 [http://127.0.0.1:5180](http://127.0.0.1:5180)，点击「创建账号」。首次注册需要刚才生成的单次邀请码和站内图片验证码。每个邀请码有效期七天。其他设备需要使用你们自己的 HTTPS 地址，详见[团队接入](docs/DEPLOYMENT.md#供团队连接)。
+打开客户端即可编辑本机文件。进入「团队空间」，输入组织提供的 HTTPS 站点，再使用该站点的账号登录。首次连接前客户端不会自行选择站点。切换时先完成同步，退出账号，再切换或忘记服务器。管理员可以设置 `TOGEDOC_TEAM_ORIGIN` 固定站点，或将安装包[导入自己的网站](docs/DEPLOYMENT.md#由本站提供-harness-安装包)。
 
-## 用 Docker Compose 部署
+![桌面客户端连接组织服务器](docs/client-connect.png)
 
-从仓库根目录运行。构建会获取基础镜像和开源依赖。内网环境可使用离线包，或在外部构建后导入镜像。
+macOS 应用采用临时签名，安装包未经 Apple 公证。Windows 安装程序未做发行商代码签名。请核对来源与校验值，遵循组织的签名与设备管理要求。
+
+## 其他部署方式
+
+| 发行文件 | 使用方式 |
+| --- | --- |
+| `Togedoc-Server-1.1.0-linux-{x64,arm64}.tar.gz`、`…-macos-arm64.tar.gz` | 解压后执行 `./togedoc start`，在另一个终端运行 `./togedoc console` 或 `./togedoc invite` |
+| `Togedoc-Server-1.1.0-windows-x64.zip` | 解压后执行 `.\togedoc.cmd start`，另开终端执行 `.\togedoc.cmd console` |
+| `Togedoc-Server-1.1.0-portable.zip` | 已构建网页与服务端源码，使用 Docker Compose 或自行安装 Python 3.13 和依赖 |
+
+使用 Compose 时，在仓库根目录或 portable 解压目录执行以下命令。首次构建需访问镜像与软件包源，运行时可断网。
 
 ```sh
 cp .env.example .env
 docker compose up -d --build --wait
-docker compose exec -T togedoc python -m python_server.manage invite
+docker compose exec -T togedoc python -m python_server.manage console
 ```
 
-默认端口为 5180，仅绑定回环接口。容器使用非 root 用户，数据保存在持久卷。生产使用前请设置 APP_ORIGIN、配置反向代理，并在管理电脑上[配对控制台](docs/DEPLOYMENT.md#管理员配对)。注册用户不会获得站点管理权限。
+每份数据只运行一个服务进程。邮件验证、GitHub 登录和用户配置的 AI 模型均为可选服务。启用后相关请求会发送至所选服务。未启用邮件验证时，邮箱仅用作登录标识。DOCX、XLSX、PPTX 的复杂版式、宏和动画可能无法完整往返，请保留原件。Python 使用本机 WebAssembly 运行简单程序。
 
-## 功能与边界
+## 开发与验证
 
-| 功能 | 网页版 | Harness Community |
-| --- | --- | --- |
-| 文档、表格、演示文稿、思维导图、Python | 支持 | 支持 |
-| 白板 | 支持 | 请使用网页版 |
-| 本地文件 | 登录后保存到此浏览器 | 无需登录，直接在本机编辑 |
-| 个人云文档 | 本地副本，工作台打开时约每五分钟同步 | 连接指定站点后同步 |
-| 团队协作 | 实时同步、成员权限、分享与版本 | 使用相同账号和协作服务 |
-| Agent | 用户配置模型地址和密钥 | 用户配置模型地址和密钥 |
-
-- DOCX、XLSX、PPTX 等格式支持常见内容导入导出。复杂版式、宏与动画可能无法完整往返，请保留原件。Python 使用本地 WebAssembly 运行适合的简单程序。
-- 默认使用本地账号、邀请制和本机验证码。邮件验证、GitHub 登录、模型服务均为选配。未配置时无须这些服务。若启用，相关请求会发送至组织或用户选择的服务。未开启邮件验证时，邮箱仅用作账号标识。
-- 云端数据、附件和服务器密钥保存在实例自己的数据目录。单一服务进程管理 SQLite 和协作房间。请定期备份。暂不支持多个进程共享同一数据卷。
-- 网站的「本地版」入口只分发管理员[导入到本站的安装包](docs/DEPLOYMENT.md#由本站提供-harness-安装包)。没有客户端包时不会向其他站点请求下载。
-
-## 开发和验证
-
-使用 Node.js 24、Python 3.13。在本机运行以下命令，Windows 把虚拟环境的 bin 目录替换为 Scripts。测试使用临时目录。
+使用 Node.js 24 和 Python 3.13。Windows 将虚拟环境的 `bin` 目录换为 `Scripts`。测试只使用临时实例。
 
 ```sh
 python3.13 -m venv .venv
@@ -61,24 +70,14 @@ npm ci
 npm --prefix harness ci
 npm run build
 npm --prefix harness run build:office
+npm --prefix harness run check:studio
 python -m unittest discover -s tests -p 'test_*.py'
 npm test
 npm --prefix harness test
 npx playwright install chromium
-npm run test:e2e
+npm run test:e2e -- --workers=1
 ```
 
-测试可用已安装的 Chrome 运行，设置 `PLAYWRIGHT_CHANNEL=chrome` 即可。跨端测试分别限制浏览器、Harness 和 Python 进程只能访问回环地址，验证注册、站内安装包下载权限、个人云文档同步、两端实时互相编辑和忘记服务器。独立构建 GUI 安装包请查看 [Harness 指南](harness/README.md)。
+可设置 `PLAYWRIGHT_CHANNEL=chrome` 使用已安装的 Chrome。端到端测试串行验证控制台、站内分发、两套独立组织、个人同步、网页与桌面实时编辑和断开连接。测试限制应用进程访问非回环地址。
 
-| 路径 | 内容 |
-| --- | --- |
-| src、public | 网页界面、编辑器、离线运行资源 |
-| python_server | HTTP、WebSocket、账号权限、存储与格式转换 |
-| owner | 组织管理控制台和命令行 |
-| harness | Electron 客户端、编辑器和本机服务 |
-| server、tests、e2e | 格式互操作实现和测试 |
-| packaging、scripts | 分发模板、构建和安装验证工具 |
-
-运行 `python scripts/package-server.py` 生成包含预构建网页及 Python 源码的通用 ZIP。加 `--target linux-x64`、`linux-arm64`、`windows-x64` 或 `macos-arm64` 生成内含运行环境的离线包。构建需要互联网，产物在 releases/。解压后可用 `python scripts/check-install.py 解压后的服务目录` 验证启动、重启和管理员配对。第三方组件保留各自许可证，参见 [THIRD_PARTY.md](THIRD_PARTY.md)。
-
-发行工作流仅在维护者推送版本标签时构建。安装、运行、更新或管理自己的站点均不需要该工作流。请勿将 .env、config.toml、data、管理私钥、模型密钥或真实文档提交到仓库。
+`src/admin` 是网页控制台，`python_server` 提供 HTTP、WebSocket 和管理接口，`owner` 保留独立配对工具，`harness` 包含桌面版。构建方式见 [打包说明](docs/DEPLOYMENT.md#从源码构建发行文件) 和 [第三方许可](THIRD_PARTY.md)。将全部 15 个发行文件放在独立目录中，维护者可运行 `python scripts/check-release.py 发行目录 --write` 创建 `SHA256SUMS`，再次运行时去掉 `--write` 即可校验。工具也会比对通用 Linux 安装程序中两份离线包与独立发布文件是否一致。请勿提交配置、密钥、数据目录或用户文件。

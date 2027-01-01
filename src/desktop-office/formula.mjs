@@ -9,11 +9,11 @@ function colIndex(s) {
 }
 function calculate(key, cells, seen = /* @__PURE__ */ new Set()) {
   if (seen.has(key)) return "#CYCLE!";
-  const input = cells[key] || "";
+  const input = String(cells[key] ?? "");
   if (!input.startsWith("=")) return input;
   const visited = new Set(seen).add(key);
   try {
-    const expr = input.slice(1).toUpperCase().replace(/\s/g, "");
+    const expr = input.slice(1).toUpperCase().replace(/\$/g, "").replace(/\s/g, "");
     const tokens = expr.match(/\d+(?:\.\d+)?|[A-Z]+\d+|[A-Z]+|[()+\-*/^,:]/g) || [];
     if (tokens.join("") !== expr) throw Error("#ERROR!");
     let at = 0;
@@ -50,7 +50,7 @@ function calculate(key, cells, seen = /* @__PURE__ */ new Set()) {
                 for (let c = Math.min(colIndex(a[1]), colIndex(b[1])); c <= Math.max(colIndex(a[1]), colIndex(b[1])); c++) {
                   if (++count > 26e3) throw Error("#RANGE!");
                   const id = colName(c) + r;
-                  if (cells[id] !== void 0 && cells[id] !== "" && (!isNaN(Number(cells[id])) || cells[id].startsWith("=")))
+                  if (cells[id] !== void 0 && cells[id] !== "" && (!isNaN(Number(cells[id])) || String(cells[id]).startsWith("=")))
                     values.push(ref(id));
                 }
             } else values.push(sum());
@@ -60,9 +60,27 @@ function calculate(key, cells, seen = /* @__PURE__ */ new Set()) {
         if (t === "SUM") return values.reduce((a, b) => a + b, 0);
         if (t === "AVERAGE")
           return values.length ? values.reduce((a, b) => a + b, 0) / values.length : NaN;
-        if (t === "MIN") return Math.min(...values);
-        if (t === "MAX") return Math.max(...values);
+        if (t === "MEDIAN") {
+          if (!values.length) return NaN;
+          const ordered = values.sort((a, b) => a - b);
+          const m = Math.floor(ordered.length / 2);
+          return ordered.length % 2 ? ordered[m] : (ordered[m - 1] + ordered[m]) / 2;
+        }
+        if (t === "MIN") {
+          if (!values.length) return 0;
+          let m = values[0];
+          for (let k = 1; k < values.length; k++) if (values[k] < m) m = values[k];
+          return m;
+        }
+        if (t === "MAX") {
+          if (!values.length) return 0;
+          let m = values[0];
+          for (let k = 1; k < values.length; k++) if (values[k] > m) m = values[k];
+          return m;
+        }
         if (t === "COUNT") return values.length;
+        if (t === "ROUND" && values.length === 2)
+          return Number(values[0].toFixed(Math.max(0, Math.min(15, values[1]))));
         throw Error("#NAME?");
       }
       throw Error("#ERROR!");

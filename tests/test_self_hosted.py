@@ -70,3 +70,23 @@ class SelfHosted(unittest.IsolatedAsyncioTestCase):
                 install_client(directory, 'windows', str(package))
             self.assertEqual(installed.stat().st_size, 1026)
             self.assertEqual(list(installed.parent.iterdir()), [installed])
+
+    def test_standard_installers_are_distinct_and_invalid_replacements_are_atomic(self):
+        formats = {
+            'mac-pkg': b'xar!', 'windows-exe': b'MZ',
+            'linux': b'!<arch>\ndebian-binary', 'linux-arm64': b'!<arch>\ndebian-binary',
+        }
+        self.assertEqual(len(set(settings.INSTALLERS.values())), len(settings.INSTALLERS))
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            src = root / 'package'
+            for platform, magic in formats.items():
+                with self.subTest(platform=platform):
+                    expected = magic + bytes(512) + platform.encode()
+                    src.write_bytes(expected)
+                    install_client(root, platform, src)
+                    src.write_bytes(b'wrong' + bytes(512))
+                    with self.assertRaises(ValueError):
+                        install_client(root, platform, src)
+                    self.assertEqual((root/'downloads'/settings.INSTALLERS[platform]).read_bytes(), expected)
+            self.assertEqual(len(list((root/'downloads').iterdir())), len(formats))

@@ -1,0 +1,1166 @@
+/* Togedoc Studio — Synced Pure Neutral White & Cobalt-Sapphire UI for Local Desktop App */
+
+:root {
+  --studio-accent: #2563eb;
+  --studio-accent-hover: #1d4ed8;
+  --studio-accent-soft: #eff6ff;
+  --studio-canvas: #f6f8fb;
+  --studio-surface: #ffffff;
+  --studio-border: rgba(15, 23, 42, 0.08);
+  --studio-border-strong: rgba(15, 23, 42, 0.14);
+  --studio-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --studio-shadow-sm: 0 2px 10px rgba(15, 23, 42, 0.04);
+  --studio-shadow-card: 0 1px 3px rgba(15, 23, 42, 0.04), 0 6px 18px rgba(15, 23, 42, 0.04);
+  --studio-shadow-card-hover: 0 10px 28px rgba(37, 99, 235, 0.10), 0 2px 6px rgba(15, 23, 42, 0.04);
+  --studio-shadow-pill: 0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 1px rgba(15, 23, 42, 0.04);
+  --studio-shadow-md: 0 14px 36px rgba(15, 23, 42, 0.12), 0 2px 8px rgba(15, 23, 42, 0.05);
+  --header-height: 60px;
+}
+
+html[data-scheme="dark"] {
+  --studio-accent: #60a5fa;
+  --studio-accent-hover: #3b82f6;
+  --studio-accent-soft: rgba(96, 165, 250, 0.16);
+  --studio-canvas: #0b1120;
+  --studio-surface: #111827;
+  --studio-border: rgba(148, 163, 184, 0.14);
+  --studio-border-strong: rgba(148, 163, 184, 0.24);
+  --studio-shadow-card: 0 2px 10px rgba(0, 0, 0, 0.30);
+  --studio-shadow-card-hover: 0 12px 28px rgba(0, 0, 0, 0.45);
+  --studio-shadow-md: 0 20px 50px rgba(0, 0, 0, 0.55);
+}
+
+body {
+  background: var(--palette-canvas, var(--studio-canvas));
+  color: var(--palette-ink, #0f172a);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* =========================================================
+   1. Full-Width Topbar-First Shell & Slide-Over Drawer
+   ========================================================= */
+.app-shell {
+  grid-template-columns: minmax(0, 1fr) var(--inspector-width) !important;
+  grid-template-rows: var(--header-height) minmax(0, 1fr) auto !important;
+  background: var(--palette-canvas, var(--studio-canvas));
+}
+
+.app-shell.inspector-closed {
+  grid-template-columns: minmax(0, 1fr) 0px !important;
+}
+
+.workspace-header.topbar-studio {
+  grid-column: 1 / -1 !important;
+  grid-row: 1 !important;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 60px;
+  min-height: 60px;
+  padding: 0 20px;
+  background: color-mix(in oklab, var(--palette-surface, var(--studio-surface)) 92%, transparent) !important;
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  border-bottom: 1px solid var(--palette-border, var(--studio-border)) !important;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
+  z-index: 40;
+}
+
+.office-main {
+  grid-column: 1 !important;
+  grid-row: 2 !important;
+  background: var(--palette-canvas, var(--studio-canvas));
+}
+
+.chat-dock {
+  grid-column: 1 !important;
+  grid-row: 3 !important;
+  border-top: 1px solid var(--palette-border, var(--studio-border)) !important;
+  background: var(--palette-surface, var(--studio-surface)) !important;
+}
+
+.inspector {
+  grid-column: 2 !important;
+  grid-row: 2 / -1 !important;
+  background: var(--palette-surface, var(--studio-surface)) !important;
+  border-left: 1px solid var(--palette-border, var(--studio-border)) !important;
+}
+
+@media (max-width: 760px) {
+  .app-shell,
+  .app-shell.inspector-closed {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  .inspector {
+    grid-column: 1 !important;
+    grid-row: 2 / -1 !important;
+    z-index: 50;
+  }
+}
+
+/* Floating Slide-Over Navigation Drawer + Scrim */
+.studio-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  background: rgba(15, 23, 42, 0.24);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+
+#app > .sidebar {
+  position: fixed !important;
+  top: 68px;
+  left: 12px;
+  bottom: 12px;
+  width: 274px !important;
+  max-width: calc(100dvw - 24px);
+  z-index: 60;
+  display: flex !important;
+  border-radius: 18px;
+  border: 1px solid var(--palette-border, var(--studio-border)) !important;
+  background: var(--palette-surface, var(--studio-surface)) !important;
+  box-shadow: var(--studio-shadow-md);
+  transform: translateX(calc(-100% - 24px)) !important;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease, visibility 0s linear 0.22s;
+}
+
+#app.sidebar-open > .sidebar {
+  transform: translateX(0) !important;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease, visibility 0s linear 0s;
+}
+
+#app > .sidebar .brand {
+  padding: 14px 18px 8px;
+  flex-basis: auto;
+}
+
+#app > .sidebar .brand-dot {
+  color: var(--palette-brand, var(--studio-accent));
+}
+
+/* =========================================================
+   2. Topbar Brand, Centered Segmented Nav & Pill Search
+   ========================================================= */
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.topbar-studio .nav-switch {
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  font-weight: 600;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--palette-secondary, #475569);
+}
+
+.topbar-studio .nav-switch:hover,
+.topbar-studio .nav-switch[aria-expanded="true"] {
+  background: var(--palette-selected, var(--studio-accent-soft));
+  color: var(--palette-link, var(--studio-accent));
+}
+
+.topbar-brand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease;
+}
+
+.topbar-brand-btn:hover {
+  background: color-mix(in oklab, var(--palette-ink, #0f172a) 5%, transparent);
+}
+
+.topbar-brand-btn img {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  flex: none;
+}
+
+.topbar-brand-wordmark {
+  display: inline-flex;
+  align-items: baseline;
+  font-size: 17px;
+  font-weight: 750;
+  letter-spacing: -0.03em;
+  color: var(--palette-ink, #0f172a);
+  line-height: 1;
+}
+
+.topbar-brand-wordmark .brand-light {
+  color: var(--palette-brand, var(--studio-accent));
+  font-weight: 650;
+}
+
+.topbar-brand-wordmark .brand-dot-pill {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-left: 2px;
+  border-radius: 999px;
+  background: var(--palette-brand, var(--studio-accent));
+}
+
+.topbar-crumb-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--palette-border, var(--studio-border));
+  flex: none;
+  margin: 0 2px;
+}
+
+.topbar-nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--palette-ink, #0f172a) 4.5%, transparent);
+  border: 1px solid color-mix(in oklab, var(--palette-border, var(--studio-border)) 80%, transparent);
+  flex-shrink: 0;
+}
+
+.topbar-nav > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--palette-secondary, #475569);
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.topbar-nav > button svg {
+  width: 14px;
+  height: 14px;
+}
+
+.topbar-nav > button:hover:not(.active) {
+  color: var(--palette-ink, #0f172a);
+  background: color-mix(in oklab, var(--palette-surface, #ffffff) 72%, transparent);
+}
+
+.topbar-nav > button.active {
+  background: var(--palette-surface, var(--studio-surface));
+  color: var(--palette-link, var(--studio-accent));
+  font-weight: 650;
+  box-shadow: var(--studio-shadow-pill);
+}
+
+@media (max-width: 1080px) {
+  .topbar-crumb-sep,
+  .workspace-label,
+  .breadcrumb-chevron {
+    display: none;
+  }
+}
+
+@media (max-width: 860px) {
+  .topbar-nav {
+    display: none;
+  }
+}
+
+/* Pill-Shaped Integrated Search (Syncing Web Stage 5/6) */
+[data-theme] .workspace-header .file-search.integrated-search::after { display:none; }
+
+[data-theme] .connection-status {
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 550;
+  background: var(--palette-surface, var(--studio-surface)) !important;
+  border: 1px solid var(--palette-border, var(--studio-border)) !important;
+  box-shadow: var(--studio-shadow-xs);
+}
+
+[data-theme] .connection-status:hover {
+  border-color: color-mix(in oklab, var(--palette-brand, var(--studio-accent)) 40%, var(--palette-border, var(--studio-border))) !important;
+  color: var(--palette-link, var(--studio-accent)) !important;
+}
+
+/* =========================================================
+   3. Studio Hero Banner (Matching Web workspace-hero.jpg)
+   ========================================================= */
+.office-library {
+  padding: 26px clamp(18px, 3.2vw, 38px) 36px !important;
+  background: var(--palette-canvas, var(--studio-canvas)) !important;
+}
+
+.office-library-header.workspace-hero,
+.team-hero.workspace-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 22px !important;
+  min-height: 196px !important;
+  max-width: 1340px;
+  margin: 0 auto 22px !important;
+  padding: 28px 32px !important;
+  display: flex;
+  align-items: center;
+  border: 1px solid color-mix(in oklab, var(--palette-brand, var(--studio-accent)) 18%, var(--palette-border, var(--studio-border))) !important;
+  box-shadow: var(--studio-shadow-card) !important;
+  background: var(--palette-surface, var(--studio-surface)) !important;
+}
+
+.workspace-hero-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: right center;
+  pointer-events: none;
+  user-select: none;
+  transition: transform 0.6s cubic-bezier(0.2, 0.75, 0.25, 1);
+}
+
+.workspace-hero:hover .workspace-hero-bg {
+  transform: scale(1.025);
+}
+
+.workspace-hero-veil {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    102deg,
+    color-mix(in oklab, var(--palette-surface, #ffffff) 96%, transparent) 0%,
+    color-mix(in oklab, var(--palette-surface, #ffffff) 88%, transparent) 44%,
+    color-mix(in oklab, var(--palette-surface, #ffffff) 32%, transparent) 72%,
+    transparent 100%
+  );
+}
+
+html[data-scheme="dark"] .workspace-hero-bg {
+  opacity: 0.34;
+  filter: saturate(1.1) contrast(1.05);
+}
+
+html[data-scheme="dark"] .workspace-hero-veil {
+  background: linear-gradient(
+    104deg,
+    color-mix(in oklab, var(--palette-surface, #111827) 96%, transparent) 0%,
+    color-mix(in oklab, var(--palette-surface, #111827) 84%, transparent) 48%,
+    color-mix(in oklab, var(--palette-brand, #60a5fa) 16%, transparent) 100%
+  );
+}
+
+.workspace-hero-content {
+  position: relative;
+  z-index: 2;
+  max-width: 560px;
+  display: grid;
+  gap: 10px;
+}
+
+.workspace-hero-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--palette-link, var(--studio-accent));
+  background: color-mix(in oklab, var(--palette-selected, var(--studio-accent-soft)) 86%, var(--palette-surface, #ffffff));
+  border: 1px solid color-mix(in oklab, var(--palette-brand, var(--studio-accent)) 25%, var(--palette-border, var(--studio-border)));
+  backdrop-filter: blur(8px);
+}
+
+.workspace-hero-badge svg {
+  width: 13px;
+  height: 13px;
+}
+
+.workspace-hero-content h1 {
+  margin: 0 !important;
+  font-size: clamp(22px, 2.2vw, 29px) !important;
+  font-weight: 750 !important;
+  letter-spacing: -0.03em !important;
+  line-height: 1.2 !important;
+  color: var(--palette-ink, #0f172a) !important;
+}
+
+.workspace-hero-content p {
+  margin: 0 !important;
+  font-size: 13.5px !important;
+  line-height: 1.6 !important;
+  color: var(--palette-secondary, #475569) !important;
+}
+
+.workspace-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px !important;
+  margin-top: 6px;
+}
+
+.workspace-hero-actions .office-button,
+.workspace-hero-actions .team-button {
+  height: 36px;
+  min-height: 36px !important;
+  padding: 0 15px !important;
+  border-radius: 10px !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  gap: 6px !important;
+}
+
+.workspace-hero-actions .office-button:not(.primary),
+.workspace-hero-actions .team-button:not(.team-primary) {
+  background: color-mix(in oklab, var(--palette-surface, #ffffff) 90%, transparent) !important;
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--palette-border, var(--studio-border)) !important;
+  color: var(--palette-ink, #0f172a) !important;
+  box-shadow: var(--studio-shadow-xs);
+}
+
+.workspace-hero-actions .office-button:not(.primary):hover,
+.workspace-hero-actions .team-button:not(.team-primary):hover {
+  border-color: color-mix(in oklab, var(--palette-brand, var(--studio-accent)) 42%, var(--palette-border, var(--studio-border))) !important;
+  background: var(--palette-surface, var(--studio-surface)) !important;
+  color: var(--palette-link, var(--studio-accent)) !important;
+}
+
+/* =========================================================
+   4. Quick-Create Studio Dock & 3D Frosted-Glass Icons
+   ========================================================= */
+.office-create.create-section,
+.team-create {
+  max-width: 1340px;
+  margin: 0 auto 26px !important;
+  padding: 18px 20px 20px !important;
+  border-radius: 20px !important;
+  background: var(--palette-surface, var(--studio-surface)) !important;
+  border: 1px solid var(--palette-border, var(--studio-border)) !important;
+  box-shadow: var(--studio-shadow-card) !important;
+}
+
+.office-create.create-section .section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.office-create.create-section h2,
+.team-create h2 {
+  margin: 0 0 14px !important;
+  font-size: 15px !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.015em;
+  color: var(--palette-ink, #0f172a) !important;
+}
+
+.office-create.create-section .section-title h2 {
+  margin-bottom: 0 !important;
+}
+
+.office-create-grid.create-cards,
+.team-formats {
+  display: grid !important;
+  grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+  gap: 12px !important;
+}
+
+@media (max-width: 1020px) {
+  .office-create-grid.create-cards,
+  .team-formats {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  }
+}
+
+@media (max-width: 640px) {
+  .office-create-grid.create-cards,
+  .team-formats {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+
+.office-create-card,
+.team-create-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  min-height: 104px !important;
+  padding: 15px 16px !important;
+  gap: 12px !important;
+  border-radius: 15px !important;
+  background: color-mix(in oklab, var(--palette-canvas, var(--studio-canvas)) 48%, var(--palette-surface, var(--studio-surface))) !important;
+  border: 1px solid var(--palette-border, var(--studio-border)) !important;
+  box-shadow: var(--studio-shadow-xs) !important;
+  text-align: left !important;
+  transition: transform 0.18s cubic-bezier(0.2, 0.75, 0.25, 1), box-shadow 0.18s ease, border-color 0.18s ease, background-color 0.18s ease !important;
+}
+
+.office-create-card:hover,
+.team-create-tile:hover {
+  transform: translateY(-2px);
+  background: var(--palette-surface, var(--studio-surface)) !important;
+  border-color: color-mix(in oklab, var(--palette-brand, var(--studio-accent)) 42%, var(--palette-border, var(--studio-border))) !important;
+  box-shadow: var(--studio-shadow-card-hover) !important;
+}
+
+.office-create-card .office-card-text {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+}
+
+.office-create-card strong,
+.team-create-tile strong {
+  font-size: 13.5px !important;
+  font-weight: 650 !important;
+  letter-spacing: -0.01em;
+  color: var(--palette-ink, #0f172a) !important;
+}
+
+.office-create-card small {
+  font-size: 11.5px !important;
+  color: var(--palette-muted, #64748b) !important;
+}
+
+.office-create-card .office-create-plus,
+.team-create-tile .team-tile-plus {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  color: var(--palette-muted, #94a3b8);
+  opacity: 0.45;
+  transition: opacity 0.16s ease, color 0.16s ease, transform 0.16s ease;
+}
+
+.office-create-card:hover .office-create-plus,
+.team-create-tile:hover .team-tile-plus {
+  opacity: 1;
+  color: var(--palette-link, var(--studio-accent));
+  transform: scale(1.12);
+}
+
+/* 3D Frosted-Glass Squircle Icons */
+.file-icon-glass {
+  position: relative;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  padding: 0 !important;
+  overflow: hidden;
+  border-radius: 11px !important;
+  border: 1px solid color-mix(in oklab, var(--palette-border, var(--studio-border)) 90%, transparent) !important;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  background: var(--palette-surface, #ffffff) !important;
+}
+
+.office-create-card .file-icon-glass,
+.team-create-tile .file-icon-glass {
+  width: 42px !important;
+  height: 42px !important;
+  border-radius: 12px !important;
+  transition: transform 0.18s ease;
+}
+
+.office-create-card:hover .file-icon-glass,
+.team-create-tile:hover .file-icon-glass {
+  transform: scale(1.06);
+}
+
+.office-file-open .file-icon-glass,
+.team-file .file-icon-glass {
+  width: 34px !important;
+  height: 34px !important;
+  border-radius: 10px !important;
+}
+
+.office-document-head .file-icon-glass {
+  width: 30px !important;
+  height: 30px !important;
+  border-radius: 9px !important;
+}
+
+.file-icon-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  border-radius: inherit;
+}
+
+/* =========================================================
+   5. Files Section, Segmented Filter Tabs & Empty Studio Art
+   ========================================================= */
+.office-file-section {
+  max-width: 1340px;
+  margin: 0 auto 24px;
+}
+
+.office-section-heading {
+  padding-bottom: 14px !important;
+  margin-bottom: 14px;
+  border-bottom: 1px solid color-mix(in oklab, var(--palette-border, var(--studio-border)) 80%, transparent);
+}
+
+.office-section-heading h2 {
+  font-size: 17px !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.02em;
+  color: var(--palette-ink, #0f172a) !important;
+}
+
+.office-file-count {
+  min-width: 23px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px !important;
+  border-radius: 999px !important;
+  font-size: 12px !important;
+  font-weight: 650 !important;
+  background: var(--palette-selected, var(--studio-accent-soft)) !important;
+  color: var(--palette-link, var(--studio-accent)) !important;
+  border: 0 !important;
+}
+
+.office-file-list,
+.team-list {
+  border-radius: 16px !important;
+  border: 1px solid var(--palette-border, var(--studio-border)) !important;
+  background: var(--palette-surface, var(--studio-surface)) !important;
+  box-shadow: var(--studio-shadow-card) !important;
+  overflow: hidden;
+}
+
+.office-file-table-head,
+.team-list-head {
+  min-height: 38px !important;
+  background: color-mix(in oklab, var(--palette-canvas, var(--studio-canvas)) 68%, var(--palette-surface, #ffffff)) !important;
+  color: var(--palette-secondary, #475569) !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+}
+
+.office-file-row,
+.team-file {
+  min-height: 54px !important;
+  transition: background-color 0.14s ease, border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+
+.office-file-row:hover,
+.team-file:hover {
+  background: color-mix(in oklab, var(--palette-selected, var(--studio-accent-soft)) 45%, var(--palette-surface, #ffffff)) !important;
+}
+
+[data-theme] :is(.office-file-list, .team-list)[data-view="grid"] {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  gap: 14px !important;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 248px), 1fr)) !important;
+}
+
+[data-theme] [data-view="grid"] :is(.office-file-row, .team-file) {
+  border-radius: 16px !important;
+  border: 1px solid var(--palette-border, var(--studio-border)) !important;
+  background: var(--palette-surface, var(--studio-surface)) !important;
+  box-shadow: var(--studio-shadow-card) !important;
+  padding: 15px 16px !important;
+}
+
+[data-theme] [data-view="grid"] :is(.office-file-row, .team-file):hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in oklab, var(--palette-brand, var(--studio-accent)) 40%, var(--palette-border, var(--studio-border))) !important;
+  box-shadow: var(--studio-shadow-card-hover) !important;
+}
+
+/* Studio Empty State Artwork */
+.studio-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 46px 24px !important;
+}
+
+.studio-empty .empty-art {
+  width: 96px;
+  height: 96px;
+  border-radius: 24px;
+  overflow: hidden;
+  background: var(--palette-soft, var(--studio-canvas));
+  border: 1px solid var(--palette-border, var(--studio-border));
+  box-shadow: var(--studio-shadow-sm);
+  margin-bottom: 14px;
+}
+
+.studio-empty .empty-art-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+html[data-scheme="dark"] .studio-empty .empty-art-img {
+  opacity: 0.85;
+  filter: brightness(0.92) contrast(1.06);
+}
+
+.studio-empty h3 {
+  margin: 0 0 6px;
+  font-size: 15.5px;
+  font-weight: 650;
+  color: var(--palette-ink, #0f172a);
+}
+
+.studio-empty p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--palette-secondary, #475569);
+}
+
+/* Team Auth Midnight Slate & Cobalt Split Showcase */
+.team-auth-panel {
+  border-radius: 22px !important;
+  overflow: hidden;
+  border: 1px solid var(--palette-border, var(--studio-border)) !important;
+  box-shadow: var(--studio-shadow-md) !important;
+}
+
+.team-auth-intro {
+  background:
+    radial-gradient(520px circle at 12% 10%, rgba(37, 99, 235, 0.30), transparent 60%),
+    radial-gradient(420px circle at 88% 85%, rgba(59, 130, 246, 0.22), transparent 60%),
+    linear-gradient(155deg, #0b1120 0%, #111c36 52%, #172554 100%) !important;
+  color: #f8fafc !important;
+  padding: 28px 26px !important;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.team-auth-kicker {
+  display: inline-flex;
+  width: fit-content;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  background: rgba(59, 130, 246, 0.20);
+  color: #93c5fd;
+  border: 1px solid rgba(96, 165, 250, 0.36);
+}
+
+.team-auth-intro h1 {
+  margin: 0;
+  color: #ffffff !important;
+  font-size: 24px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+}
+
+.team-auth-intro p {
+  margin: 0;
+  color: rgba(226, 232, 240, 0.82) !important;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.team-auth-intro .auth-visual-frame {
+  margin: 8px 0 0;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.42);
+  aspect-ratio: 16 / 9;
+}
+
+.team-auth-intro .auth-visual-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* =========================================================
+   6. Slim Editor Shell, Centered Toolbars & Floating AI Pill
+   ========================================================= */
+.office-editing,
+.team-workspace.team-editing {
+  position: relative;
+}
+
+.office-document-head {
+  min-height: 52px !important;
+  height: 52px;
+  padding: 0 16px !important;
+  background: var(--palette-surface, var(--studio-surface)) !important;
+  border-bottom: 1px solid var(--palette-border, var(--studio-border)) !important;
+}
+
+.office-title {
+  font-size: 14px !important;
+  font-weight: 600 !important;
+  color: var(--palette-ink, #0f172a) !important;
+}
+
+.office-save {
+  color: var(--palette-muted, #64748b) !important;
+}
+
+/* 100% Centered Desktop Office Toolbars (Word, Sheet, Slide, Mind, Python) */
+body:not(.office-auxiliary) .office-editor-toolbar:not([hidden]) {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 100% !important;
+  padding: 0 !important;
+  gap: 0 !important;
+  background: var(--palette-surface, var(--studio-surface)) !important;
+  border-bottom: 1px solid var(--palette-border, var(--studio-border)) !important;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03) !important;
+}
+
+.office-editor-toolbar:not(.office-ribbon) {
+  flex-direction: row !important;
+  flex-wrap: wrap !important;
+  padding: 6px 14px !important;
+  gap: 6px !important;
+}
+
+.office-ribbon-sections {
+  display: flex !important;
+  justify-content: center !important;
+  flex-wrap: nowrap !important;
+  width: 100% !important;
+  gap: 4px !important;
+  padding: 6px 12px !important;
+  background: var(--palette-surface, var(--studio-surface)) !important;
+  border-bottom: 1px solid var(--palette-border, var(--studio-border)) !important;
+  overflow-x: auto !important;
+  scrollbar-width: none;
+}
+
+.office-ribbon-section {
+  border-radius: 999px !important;
+  padding: 5px 12px !important;
+  border: 1px solid transparent !important;
+  color: var(--palette-secondary, #475569) !important;
+  font-weight: 550 !important;
+}
+
+.office-ribbon-section[aria-pressed="true"] {
+  background: var(--palette-selected, var(--studio-accent-soft)) !important;
+  border-color: color-mix(in oklab, var(--palette-brand, var(--studio-accent)) 32%, transparent) !important;
+  color: var(--palette-link, var(--studio-accent)) !important;
+  font-weight: 650 !important;
+}
+
+.office-ribbon-row {
+  display: flex !important;
+  justify-content: center !important;
+  align-items: center !important;
+  width: 100% !important;
+  padding: 6px 14px !important;
+  background: var(--palette-surface, var(--studio-surface)) !important;
+}
+
+.office-tool-viewport {
+  flex: 0 1 auto !important;
+  max-width: 100% !important;
+}
+
+.office-tool-pager {
+  display: inline-flex !important;
+  flex-wrap: nowrap !important;
+  justify-content: center !important;
+  align-items: center !important;
+  gap: 4px !important;
+  width: auto !important;
+  margin-left: 0 !important;
+  padding-left: 8px !important;
+  border-left: 1px solid var(--palette-border, var(--studio-border)) !important;
+}
+
+.office-tool-pager > .office-icon-dropdown {
+  background: var(--palette-selected, var(--studio-accent-soft)) !important;
+  border-color: color-mix(in oklab, var(--palette-brand, var(--studio-accent)) 28%, var(--palette-border, var(--studio-border))) !important;
+  color: var(--palette-link, var(--studio-accent)) !important;
+  border-radius: 9px !important;
+}
+
+.office-tool-page {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  justify-content: center !important;
+  align-items: center !important;
+  gap: 6px !important;
+  width: auto !important;
+  max-width: 1180px !important;
+  margin: 0 auto !important;
+}
+
+.office-tool-page[hidden] {
+  display: none !important;
+}
+
+.office-tool-group {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 3px !important;
+  padding: 3px 6px !important;
+  border-radius: 10px !important;
+  background: var(--palette-soft, var(--studio-canvas)) !important;
+  border: 1px solid var(--palette-border, var(--studio-border)) !important;
+}
+
+.python-actions {
+  display: flex !important;
+  justify-content: center !important;
+  align-items: center !important;
+  gap: 8px !important;
+  padding: 8px 14px !important;
+  background: var(--palette-surface, var(--studio-surface)) !important;
+  border-bottom: 1px solid var(--palette-border, var(--studio-border)) !important;
+}
+
+/* Sleek Floating AI Pill (Syncing Web .office-floating-ai) */
+.harness-editor-actions.office-floating-ai {
+  position: absolute !important;
+  right: 20px !important;
+  bottom: 18px !important;
+  z-index: 35 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  padding: 5px 6px !important;
+  border-radius: 999px !important;
+  background: color-mix(in oklab, var(--palette-surface, var(--studio-surface)) 92%, transparent) !important;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid color-mix(in oklab, var(--palette-brand, var(--studio-accent)) 24%, var(--palette-border, var(--studio-border))) !important;
+  box-shadow: var(--studio-shadow-md) !important;
+}
+
+#app:has(#chat-toggle[aria-expanded="true"]) .office-floating-ai,
+#app:not(.inspector-closed) .office-floating-ai,
+#app.sidebar-open .office-floating-ai {
+  display: none !important;
+}
+
+.harness-editor-actions.office-floating-ai .office-ai-pill {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  width: auto !important;
+  height: 32px !important;
+  padding: 0 13px !important;
+  border-radius: 999px !important;
+  border: 0 !important;
+  background: transparent !important;
+  color: var(--palette-ink, #0f172a) !important;
+  font-size: 12.5px !important;
+  font-weight: 600 !important;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.harness-editor-actions.office-floating-ai .office-ai-pill:hover {
+  background: var(--palette-selected, var(--studio-accent-soft)) !important;
+  color: var(--palette-link, var(--studio-accent)) !important;
+}
+
+.harness-editor-actions.office-floating-ai .office-ai-pill.office-ai-primary {
+  background: var(--palette-brand, var(--studio-accent)) !important;
+  color: var(--palette-on-brand, #ffffff) !important;
+}
+
+.harness-editor-actions.office-floating-ai .office-ai-pill.office-ai-primary:hover {
+  background: var(--palette-hover, var(--studio-accent-hover)) !important;
+  color: var(--palette-on-hover, #ffffff) !important;
+}
+
+/* =========================================================
+   7. Zero Sage-Green Overrides Across Office Canvases & UI
+   ========================================================= */
+.word-scroll,
+.slide-scroll,
+.mind-scroll,
+.word-preview-pages {
+  background-color: var(--palette-canvas, var(--studio-canvas)) !important;
+}
+
+.word-paper {
+  background: #ffffff !important;
+  border-radius: 12px !important;
+  border: 1px solid var(--palette-border, var(--studio-border)) !important;
+  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.06) !important;
+  margin: 22px auto !important;
+}
+
+.word-paper .tiptap h1,
+.word-paper .tiptap h2,
+.word-paper .tiptap h3 {
+  color: var(--word-theme-heading, #0f172a) !important;
+}
+
+.word-paper .tiptap a,
+.word-paper .tiptap sup[data-footnote-id] {
+  color: var(--palette-brand, var(--studio-accent)) !important;
+}
+
+.word-paper .tiptap blockquote {
+  border-left-color: color-mix(in oklab, var(--palette-brand, var(--studio-accent)) 45%, #cbd5e1) !important;
+}
+
+.word-paper .tiptap th {
+  background: #f8fafc !important;
+}
+
+.word-paper .tiptap pre {
+  background: #f8fafc !important;
+}
+
+.office-grid input.selected,
+.office-grid input:focus {
+  box-shadow: inset 0 0 0 2px var(--palette-brand, var(--studio-accent)) !important;
+  background: var(--palette-selected, var(--studio-accent-soft)) !important;
+}
+
+.slide-thumb[aria-pressed="true"],
+.mind-node[aria-pressed="true"],
+.office-icon-action[aria-pressed="true"],
+.office-icon-action:not(:disabled):hover,
+.office-icon-control:hover {
+  background: var(--palette-selected, var(--studio-accent-soft)) !important;
+  border-color: color-mix(in oklab, var(--palette-brand, var(--studio-accent)) 36%, transparent) !important;
+  color: var(--palette-link, var(--studio-accent)) !important;
+}
+
+.sheet-tab[aria-pressed="true"] {
+  background: var(--palette-surface, var(--studio-surface)) !important;
+  border-color: var(--palette-border, var(--studio-border)) !important;
+  color: var(--palette-link, var(--studio-accent)) !important;
+  font-weight: 600 !important;
+}
+
+.office-notice {
+  background: var(--palette-selected, var(--studio-accent-soft)) !important;
+  border-bottom-color: color-mix(in oklab, var(--palette-brand, var(--studio-accent)) 22%, var(--palette-border, var(--studio-border))) !important;
+  color: var(--palette-link, var(--studio-accent)) !important;
+}
+
+/* Primary Buttons, Switches, Chat Dock & Toasts in Cobalt Blue */
+.primary-button,
+.new-file,
+.office-button.primary,
+.team-button.team-primary,
+.send-button:not(:disabled) {
+  background: var(--palette-brand, var(--studio-accent)) !important;
+  border-color: var(--palette-brand, var(--studio-accent)) !important;
+  color: var(--palette-on-brand, #ffffff) !important;
+  border-radius: 10px !important;
+}
+
+.primary-button:hover,
+.new-file:hover,
+.office-button.primary:hover,
+.team-button.team-primary:hover,
+.send-button:not(:disabled):hover {
+  background: var(--palette-hover, var(--studio-accent-hover)) !important;
+  border-color: var(--palette-hover, var(--studio-accent-hover)) !important;
+}
+
+.stream-row input:checked + .switch {
+  background: var(--palette-brand, var(--studio-accent)) !important;
+}
+
+.composer {
+  border-radius: 14px !important;
+  border: 1px solid var(--palette-border, var(--studio-border)) !important;
+  box-shadow: var(--studio-shadow-xs) !important;
+}
+
+.composer:focus-within {
+  border-color: var(--palette-brand, var(--studio-accent)) !important;
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--palette-brand, var(--studio-accent)) 14%, transparent) !important;
+}
+
+.toast {
+  border: 1px solid color-mix(in oklab, var(--palette-brand, var(--studio-accent)) 24%, var(--palette-border, var(--studio-border))) !important;
+  background: var(--palette-surface, var(--studio-surface)) !important;
+  color: var(--palette-ink, #0f172a) !important;
+  border-radius: 12px !important;
+  box-shadow: var(--studio-shadow-md) !important;
+}
+
+.message-thinking {
+  border-color: var(--palette-border, var(--studio-border)) !important;
+  background: var(--palette-soft, var(--studio-canvas)) !important;
+}
+
+.message-content pre,
+.message-content :not(pre) > code {
+  background: var(--palette-soft, var(--studio-canvas)) !important;
+}
+
+.message-content blockquote {
+  border-inline-start-color: var(--palette-brand, var(--studio-accent)) !important;
+}
+
+.log-status.success,
+.log-count {
+  background: var(--palette-selected, var(--studio-accent-soft)) !important;
+  color: var(--palette-link, var(--studio-accent)) !important;
+}
+
+@media (forced-colors: active) {
+  .topbar-nav > button.active,
+  .office-file-filter[aria-pressed="true"],
+  .office-ribbon-section[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #app > .sidebar,
+  .workspace-hero-bg,
+  .office-create-card,
+  .team-create-tile {
+    transition: none !important;
+  }
+}

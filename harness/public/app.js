@@ -7,6 +7,7 @@ import { createTool, editTool } from './agent-contract.mjs';
 
 const icons = {
   harness: '<path d="M12 4.3 14.5 9.5 19.7 12 14.5 14.5 12 19.7 9.5 14.5 4.3 12 9.5 9.5 12 4.3Z"/><path d="m5 5 1.7 1.7M17.3 6.7 19 5m0 14-1.7-1.7M6.7 17.3 5 19"/>',
+  star: '<path d="m12 2 3.1 6.5 7 .9-5.1 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5.1-5 7-.9z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.93 4.93l2.12 2.12m9.9 9.9 2.12 2.12M2 12h3m14 0h3M4.93 19.07l2.12-2.12m9.9-9.9 2.12-2.12"/><circle cx="12" cy="12" r="7"/>',
   'chevron-right': '<path d="m9 18 6-6-6-6"/>',
@@ -14,7 +15,6 @@ const icons = {
   'chevron-up': '<path d="m6 15 6-6 6 6"/>',
   'panel-right': '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',
   'panel-left': '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
-  code: '<path d="m8 6-6 6 6 6m8-12 6 6-6 6m-3-15-2 18"/>',
   pen: '<path d="m13.5 6.5 4 4M4 20l4.5-1 11-11a2.83 2.83 0 0 0-4-4l-11 11L4 20Z"/>',
   bulb: '<path d="M9 18h6m-5 4h4m-5-7v-1a6 6 0 1 1 6 0v1"/>',
   'arrow-up-right': '<path d="M7 17 17 7M7 7h10v10"/>',
@@ -335,7 +335,32 @@ function switchSession(id, projectId = activeProjectId) {
 }
 
 function deleteSession(entry) {
-  if (!confirm('删除会话「' + entry.title + '」及其中的消息？')) return;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'studio-confirm';
+  const heading = document.createElement('h2');
+  heading.id = 'confirm-session-delete';
+  heading.textContent = '删除会话';
+  const body = document.createElement('p');
+  body.textContent = '删除会话「' + entry.title + '」及其中的消息？';
+  body.setAttribute('data-i18n-skip','');
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.textContent = '取消';
+  cancel.onclick = () => dialog.close();
+  const submit = document.createElement('button');
+  submit.type = 'button';
+  submit.className = 'danger';
+  submit.textContent = '删除';
+  submit.onclick = () => { dialog.close(); if (sessions.includes(entry)) removeSession(entry); };
+  dialog.setAttribute('aria-labelledby',heading.id);
+  dialog.append(heading, body, cancel, submit);
+  dialog.addEventListener('close', () => dialog.remove(), {once:true});
+  document.body.append(dialog);
+  dialog.showModal();
+  cancel.focus();
+}
+
+function removeSession(entry) {
   if (activeRun?.sessionId === entry.id) activeRun.controller.abort();
   sessions = sessions.filter(session => session.id !== entry.id);
   if (teamChat === entry) teamChat = null;
@@ -368,8 +393,14 @@ function renderConnection() {
   status.classList.toggle('failed', configured && connection === 'error');
   $('connection-text').textContent = !configured ? 'API 未配置'
     : connection === 'success' ? 'API 已连接' : connection === 'error' ? 'API 请求失败' : 'API 已配置';
+  status.setAttribute('aria-label', $('connection-text').textContent);
+  status.dataset.tip = $('connection-text').textContent;
   $('provider-name').textContent = providers[config.provider].label;
-  const detail = config.baseUrl ? new URL(config.baseUrl).host : '配置 API 地址和模型';
+  let detail = '配置 API 地址和模型';
+  if (config.baseUrl) {
+    try { detail = new URL(config.baseUrl).host || config.baseUrl; }
+    catch { detail = config.baseUrl; }
+  }
   $('provider-detail').textContent = detail;
   $('provider-detail').title = detail;
   $('composer-model').textContent = config.model || (configured ? '自定义接口' : '选择模型');
@@ -409,14 +440,14 @@ function updateComposer() {
 }
 
 function agentAllowed(file) {
-  if (!file) return false;
+  if (!file || file.type === 'board') return false;
   return file.online ? documentPermissions.get(file.permissionKey) === true : documentPermissions.get(file.id) !== false;
 }
 
 function updateDocumentPermission() {
   const control = $('chat-document');
   const documentOpen = activeDocument && currentSession()?.documentId === activeDocument.id;
-  control.hidden = !documentOpen;
+  control.hidden = !documentOpen || activeDocument.type === 'board';
   const enabled = documentOpen && agentAllowed(activeDocument);
   control.setAttribute('aria-pressed', String(Boolean(enabled)));
   $('chat-document-name').textContent = enabled ? 'Agent 可编辑' : 'Agent 仅对话';
@@ -438,6 +469,10 @@ function updateChatActivity() {
 function setChatExpanded(expanded) {
   const scroll = $('workspace-scroll');
   const toggle = $('chat-toggle');
+  $('chat-dock').hidden = !expanded;
+  $('app').classList.toggle('chat-open', expanded);
+  $('open-chat').setAttribute('aria-expanded', String(expanded));
+  if (expanded && !$('app').classList.contains('inspector-closed')) setInspector(false);
   scroll.hidden = !expanded;
   toggle.setAttribute('aria-expanded', String(expanded));
   if (expanded) {
@@ -448,12 +483,22 @@ function setChatExpanded(expanded) {
 }
 
 function setSidebar(open) {
+  const hadFocus = $('sidebar').contains(document.activeElement);
   $('app').classList.toggle('sidebar-open', open);
+  $('sidebar').classList.toggle('studio-drawer-open', open);
+  const backdrop = $('drawer-backdrop');
+  if (backdrop) backdrop.hidden = !open;
   updateSidebarControl();
+  for (const el of document.querySelectorAll('#app > :is(.workspace-header,.office-main,.inspector,.chat-dock)')) {
+    el.inert = open;
+  }
   if (open && mobile.matches) setInspector(false);
+  if (open) $('drawer-close').focus({preventScroll:true});
+  else if (hadFocus) $('sidebar-toggle').focus({preventScroll:true});
 }
 
 function setInspector(open) {
+  if (open && !$('chat-dock').hidden) setChatExpanded(false);
   $('app').classList.toggle('inspector-closed', !open);
   $('inspector-toggle').setAttribute('aria-expanded', String(open));
   if (open && mobile.matches) setSidebar(false);
@@ -843,6 +888,23 @@ async function generateDocument(prompt, { signal, onText }) {
   return output;
 }
 
+function syncTopbarNav() {
+  const allActive = $('all-files')?.classList.contains('active');
+  const teamActive = $('team-space')?.classList.contains('active');
+  const topAll = $('topbar-all-files');
+  const topTeam = $('topbar-team-space');
+  if (topAll) {
+    topAll.classList.toggle('active', Boolean(allActive));
+    if (allActive) topAll.setAttribute('aria-current', 'page');
+    else topAll.removeAttribute('aria-current');
+  }
+  if (topTeam) {
+    topTeam.classList.toggle('active', Boolean(teamActive));
+    if (teamActive) topTeam.setAttribute('aria-current', 'page');
+    else topTeam.removeAttribute('aria-current');
+  }
+}
+
 function documentLocationChanged(file) {
   $('team-space').classList.remove('active');
   $('team-space').removeAttribute('aria-current');
@@ -850,6 +912,7 @@ function documentLocationChanged(file) {
   $('all-files').classList.toggle('active', !file);
   if (file) $('all-files').removeAttribute('aria-current');
   else $('all-files').setAttribute('aria-current', 'page');
+  syncTopbarNav();
 
   selectDocumentChat(file);
 }
@@ -873,7 +936,7 @@ function selectDocumentChat(file) {
     const session = documentSession(file);
     if (activeId !== session.id) switchSession(session.id);
     else persist();
-    setChatExpanded(Boolean(session.messages.length));
+    setChatExpanded(false);
   } else if (currentSession()?.documentId) {
     switchSession(regularSession(activeProjectId));
     setChatExpanded(false);
@@ -887,6 +950,7 @@ function loadOffice() {
     office = initOffice({ host: $('office-workspace'), icon, toast, openConfig, hasModel: hasConfiguredModel,
       askModel: generateDocument, onLocationChange: documentLocationChanged, onTeamDocument: teamDocumentChanged, onDocumentCreated: registerDocument,
       draftPrompt: text => {
+        setChatExpanded(true);
         const prompt = $('prompt');
         prompt.value = [prompt.value.trim(), text].filter(Boolean).join('\n\n');
         updateComposer();
@@ -1142,10 +1206,24 @@ for (const node of document.querySelectorAll('[data-starter]')) node.addEventLis
 $('new-session').addEventListener('click', async () => {
   if (activeDocument) await office?.showLibrary();
   switchSession(null);
-  setChatExpanded(false);
+  setChatExpanded(true);
   $('prompt').focus();
 });
-$('chat-toggle').addEventListener('click', () => setChatExpanded($('workspace-scroll').hidden));
+function toggleChat() {
+  const open = $('chat-dock').hidden;
+  setChatExpanded(open);
+  if (open) $('prompt').focus();
+  else ($('office-workspace').querySelector('.office-floating-ai .harness-agent') || $('open-chat')).focus();
+}
+$('chat-toggle').addEventListener('click', toggleChat);
+$('open-chat').addEventListener('click', toggleChat);
+$('close-chat').addEventListener('click', toggleChat);
+$('chat-dock').addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) {
+    event.stopPropagation();
+    toggleChat();
+  }
+});
 $('chat-document').addEventListener('click', () => {
   if (!activeDocument || currentSession()?.documentId !== activeDocument.id) return;
   const enabled = !agentAllowed(activeDocument);
@@ -1159,14 +1237,43 @@ $('new-file').addEventListener('click', async () => {
   setSidebar(false);
   (await loadOffice())?.openNewFile();
 });
+$('topbar-new-file')?.addEventListener('click', () => $('new-file').click());
 $('team-space').addEventListener('click', async () => {
   setSidebar(false);
   (await loadOffice())?.openTeam();
+  syncTopbarNav();
 });
+$('topbar-team-space')?.addEventListener('click', () => $('team-space').click());
 $('all-files').addEventListener('click', async () => {
   setSidebar(false);
   $('file-search').value = '';
   (await loadOffice())?.showLibrary({ reset: true });
+  syncTopbarNav();
+});
+for (const button of document.querySelectorAll('[data-library-scope]')) {
+  button.addEventListener('click', async () => {
+    setSidebar(false);
+    await (await loadOffice())?.showCollection(button.dataset.libraryScope);
+  });
+}
+$('topbar-all-files')?.addEventListener('click', () => $('all-files').click());
+$('topbar-brand')?.addEventListener('click', () => $('all-files').click());
+$('drawer-close').addEventListener('click', () => setSidebar(false));
+$('drawer-backdrop').addEventListener('click', () => {
+  setSidebar(false);
+  $('sidebar-toggle').focus({preventScroll:true});
+});
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || document.querySelector('dialog[open], [role="dialog"], [role="menu"]')) return;
+  if ($('app').classList.contains('sidebar-open')) {
+    setSidebar(false);
+    $('sidebar-toggle')?.focus();
+  } else if (!$('chat-dock').hidden && $('chat-dock').contains(document.activeElement)) {
+    $('close-chat').click();
+  } else if (!$('app').classList.contains('inspector-closed')) {
+    setInspector(false);
+    $('inspector-toggle').focus();
+  }
 });
 $('file-search').addEventListener('input', async () => {
   const view = await loadOffice();
@@ -1179,6 +1286,7 @@ document.addEventListener('keydown', event => {
   }
   if (event.altKey || event.shiftKey || event.key.toLowerCase() !== 'k') return;
   event.preventDefault();
+  if ($('app').classList.contains('sidebar-open')) setSidebar(false);
   $('file-search').focus();
 });
 $('add-project').addEventListener('click', chooseProject);
@@ -1188,24 +1296,62 @@ $('project-select').addEventListener('change', event => {
 });
 function updateSidebarControl() {
   const shell = $('app');
-  const expanded = mobile.matches ? shell.classList.contains('sidebar-open') : !shell.classList.contains('sidebar-collapsed');
+  const expanded = shell.classList.contains('sidebar-open');
   const toggle = $('sidebar-toggle');
-  const label = expanded ? '收起侧栏' : '展开侧栏';
+  const label = expanded ? '收起菜单' : '菜单';
   toggle.setAttribute('aria-expanded', String(expanded));
-  toggle.setAttribute('aria-label', label);
-  toggle.dataset.tip = label;
+  toggle.setAttribute('aria-label', expanded ? '收起导航菜单' : '展开导航菜单');
+  toggle.dataset.tip = expanded ? '收起导航菜单' : '展开导航菜单';
   toggle.querySelector('.nav-switch-label').textContent = label;
   $('sidebar').inert = !expanded;
 }
+function initAppearance() {
+  const dialog = $('appearance-dialog');
+  const presets = [...dialog.querySelectorAll('input[name=page-theme]')];
+  const accent = $('theme-accent'), canvas = $('theme-canvas');
+  const inputs = { accent, canvas };
+  const hex = [...dialog.querySelectorAll('input[data-hex]')];
+  const sync = () => {
+    const saved = document.documentElement.dataset;
+    for (const item of presets) item.checked = item.value === saved.theme;
+    $('custom-palette').hidden = saved.theme !== 'custom';
+    accent.value = saved.customAccent;
+    canvas.value = saved.customCanvas;
+    for (const text of hex) if (text !== document.activeElement)
+      text.value = inputs[text.dataset.hex].value.toUpperCase();
+  };
+  const apply = () => window.setTogedocAppearance('custom',accent.value,canvas.value);
+  for (const item of presets) item.addEventListener('change', () => {
+    if (item.checked) window.setTogedocAppearance(item.value);
+  });
+  for (const color of [accent,canvas]) color.addEventListener('input',apply);
+  for (const text of hex) {
+    text.addEventListener('input', () => {
+      const value = text.value.trim().replace(/^#/, '');
+      if (!/^[a-f0-9]{6}$/i.test(value)) return;
+      inputs[text.dataset.hex].value = '#' + value;
+      apply();
+    });
+    text.addEventListener('blur', () => { text.value = inputs[text.dataset.hex].value.toUpperCase(); });
+    text.addEventListener('keydown', e => { if (e.key === 'Enter') text.blur(); });
+  }
+  window.addEventListener('togedoc-appearance',sync);
+  for (const item of document.querySelectorAll('[data-appearance]')) item.addEventListener('click', () => {
+    setSidebar(false);
+    sync();
+    if (!dialog.open) dialog.showModal();
+  });
+  dialog.querySelector('.dialog-header button').addEventListener('click', () => dialog.close());
+  sync();
+}
+initAppearance();
 function restoreSidebar(){
-  const collapsed=localStorage.getItem('togedoc-nav-hidden')==='1';
-  $('app').classList.toggle('sidebar-collapsed',!mobile.matches && collapsed);
-  updateSidebarControl();
+  $('app').classList.add('sidebar-collapsed');
+  setSidebar(false);
 }
 restoreSidebar();
 $('sidebar-toggle').addEventListener('click', () => {
-  if(mobile.matches) setSidebar(!$('app').classList.contains('sidebar-open'));
-  else {localStorage.setItem('togedoc-nav-hidden',$('app').classList.contains('sidebar-collapsed')?'0':'1');restoreSidebar();}
+  setSidebar(!$('app').classList.contains('sidebar-open'));
 });
 $('inspector-toggle').addEventListener('click', () => setInspector($('app').classList.contains('inspector-closed')));
 mobile.addEventListener('change', () => {

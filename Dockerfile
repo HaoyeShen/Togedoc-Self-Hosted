@@ -5,6 +5,7 @@ RUN npm ci --no-fund --no-audit
 COPY index.html tsconfig.json vite.config.ts ./
 COPY scripts/python-wasm.ts scripts/notices.mjs ./scripts/
 COPY LICENSE THIRD_PARTY.md ./
+COPY admin/ ./admin/
 COPY public/ ./public/
 COPY src/ ./src/
 RUN npm run build

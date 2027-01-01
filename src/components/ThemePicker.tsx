@@ -1,6 +1,6 @@
 import { chooseTheme, useTheme, type Theme } from "../theme";
 
-const choices: [Theme, string][] = [["green", "默认绿"], ["blue", "蓝白"], ["dark","深色"], ["custom","自定义"]];
+const choices: [Theme, string][] = [["blue", "蓝白"], ["dark","深色"], ["custom","自定义"]];
 export function ThemePicker() {
   const {theme,accent,canvas} = useTheme();
   return <fieldset className="theme-picker palette-options"><legend className="graphic-legend">页面配色</legend>

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Play, Square, X } from "lucide-react";
 import type { Doc } from "yjs";
 import { limits } from "./policy";
-import { runPython } from "./run";
+
+const loadRuntime = () => import("./run");
 
 export default function PythonConsole({ doc }: { doc: Doc }) {
   const [open, setOpen] = useState(false),
@@ -11,25 +12,32 @@ export default function PythonConsole({ doc }: { doc: Doc }) {
     [error, setError] = useState("");
   const [status, setStatus] = useState("就绪"),
     [busy, setBusy] = useState(false);
-  const active = useRef<(() => void) | null>(null);
-  useEffect(
-    () => () => {
-      active.current?.();
+  const active = useRef<{ stop?: () => void } | null>(null);
+  useEffect(() => {
+    if (navigator.onLine) void loadRuntime().catch(() => {});
+    return () => {
+      active.current?.stop?.();
       active.current = null;
-    },
-    [doc],
-  );
+    };
+  }, [doc]);
 
-  function start() {
+  async function start() {
     if (active.current) return;
+    const job: { stop?: () => void } = {};
+    active.current = job;
+    const source = doc.getText("source").toString();
     setOpen(true);
     setOutput("");
     setError("");
     setBusy(true);
     setStatus("正在准备");
     try {
-      active.current = runPython(
-        doc.getText("source").toString(),
+      const { runPython } = await loadRuntime().catch(() => {
+        throw new Error("无法加载 Python 运行环境，请检查网络后重试。");
+      });
+      if (active.current !== job) return;
+      job.stop = runPython(
+        source,
         input,
         (e) => {
           if (e.kind === "output") {
@@ -47,6 +55,7 @@ export default function PythonConsole({ doc }: { doc: Doc }) {
         },
       );
     } catch (e) {
+      if (active.current !== job) return;
       active.current = null;
       setBusy(false);
       setStatus("运行失败");
@@ -54,7 +63,7 @@ export default function PythonConsole({ doc }: { doc: Doc }) {
     }
   }
   function stop() {
-    active.current?.();
+    active.current?.stop?.();
     active.current = null;
     setBusy(false);
     setStatus("已停止");

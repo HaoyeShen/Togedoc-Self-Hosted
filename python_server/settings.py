@@ -7,6 +7,10 @@ from urllib.parse import urlsplit
 INSTALLERS = {
     'mac': 'Togedoc-Harness-Community-macOS.dmg',
     'windows': 'Togedoc-Harness-Community-Windows-x64.exe',
+    'mac-pkg': 'Togedoc-Harness-macOS-universal.pkg',
+    'windows-exe': 'Togedoc-Harness-Windows-x64.exe',
+    'linux': 'Togedoc-Harness-linux-x64.deb',
+    'linux-arm64': 'Togedoc-Harness-linux-arm64.deb',
 }
 
 
@@ -34,9 +38,19 @@ def trusted_proxies():
                  os.getenv('TRUSTED_PROXIES', '').split(',') if value.strip())
 
 
+def organization_name():
+    name = os.getenv('ORGANIZATION_NAME', '').strip() or 'Togedoc'
+    if len(name) > 48 or not name.isprintable():
+        raise ValueError('ORGANIZATION_NAME must be a single line of at most 48 characters')
+    return name
+
+
 def configure():
+    organization_name()
     os.umask(0o077)
     port = int(os.environ.setdefault('PORT', '5180'))
+    if not 1 <= port <= 65535:
+        raise ValueError('PORT must be between 1 and 65535')
     origin = site_origin(os.getenv('APP_ORIGIN') or f'http://127.0.0.1:{port}')
     os.environ['APP_ORIGIN'] = origin
     os.environ['COOKIE_SECURE'] = 'true' if origin.startswith('https://') else 'false'

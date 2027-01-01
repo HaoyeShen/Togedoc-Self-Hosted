@@ -1,5 +1,5 @@
-import { validColor } from '../model.mjs';
-import { morphModes, slideDimensions, slideDirections, transitionOptions } from '../slide-model.mjs';
+import { embeddedImage, validColor } from '../model.mjs';
+import { morphModes, slideImageFrame, slideDimensions, slideDirections, transitionOptions } from '../slide-model.mjs';
 import { action, editDialog, el, field, iconAction, selectField, toolGroup } from './ui.mjs';
 import { animateSlideObjects, renderSlideObjects } from './slide-objects.mjs';
 
@@ -40,12 +40,20 @@ export function slideFurniture(canvas, deck, position, total) {
   if (!master) return;
   if (master.band) {
     const band = el('div', 'slide-master-band');
-    band.style.background = validColor(master.accent, '#74a284');
+    band.style.background = validColor(master.accent, '#5788dd');
     layer.append(band);
   }
   if (master.header) layer.append(el('span', 'slide-master-header', master.header));
   if (master.footer) layer.append(el('span', 'slide-master-footer', master.footer));
   if (master.pageNumbers) layer.append(el('span', 'slide-master-number', (position + 1) + ' / ' + total));
+}
+
+export function positionSlidePicture(picture, slide) {
+  const frame = slideImageFrame(slide);
+  Object.assign(picture.style, {
+    left:frame.imageX+'%', top:frame.imageY+'%', right:'auto',
+    width:frame.imageWidth+'%', height:frame.imageHeight+'%', objectFit:'contain',
+  });
 }
 
 export function projectionSurface() {
@@ -63,11 +71,15 @@ export function projectionSurface() {
     title.textContent = slide.title;
     title.setAttribute('aria-label', slide.title || '');
     body.textContent = slide.subtitle;
-    title.style.color = validColor(slide.titleColor, '#2f513b');
-    body.style.color = validColor(slide.bodyColor, '#405944');
-    picture.hidden = !slide.image;
-    canvas.classList.toggle('has-picture', Boolean(slide.image));
-    if (slide.image) picture.src = slide.image;
+    title.style.color = validColor(slide.titleColor, '#0f172a');
+    body.style.color = validColor(slide.bodyColor, '#334155');
+    const safeImg = embeddedImage(slide.image) ? slide.image : '';
+    picture.hidden = !safeImg;
+    canvas.classList.toggle('has-picture', Boolean(safeImg));
+    if (safeImg) {
+      picture.src = safeImg;
+      positionSlidePicture(picture,slide);
+    }
     else picture.removeAttribute('src');
     slideFurniture(canvas, deck, page, total);
     renderSlideObjects(layer, slide);

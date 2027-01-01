@@ -84,9 +84,41 @@ test('local registration and Harness work without an upstream service', async ({
       }
       await page.reload();
       await expect(page.getByText('季度预算',{exact:true}).first()).toBeVisible();
+      await page.mouse.move(1,1);
       await page.evaluate(() => document.fonts.ready);
       await page.screenshot({path:'docs/workspace.png', animations:'disabled'});
     }
+    // The navigation drawer must not reserve space or leave two pickers in the DOM.
+    const drawer = page.locator('#workspace-nav');
+    const main = page.locator('main.main');
+    await expect(drawer).toHaveJSProperty('inert', true);
+    await expect(page.locator('.space-picker')).toHaveCount(1);
+    await expect(page.locator('.topbar-space-picker .space-picker')).toBeVisible();
+    await page.locator('.topbar button[aria-controls="workspace-nav"]').click();
+    await expect(main).toHaveJSProperty('inert', true);
+    await expect(drawer).toHaveJSProperty('inert', false);
+    await page.keyboard.press('Escape');
+    await expect(drawer).toHaveJSProperty('inert', true);
+    await expect(main).toHaveJSProperty('inert', false);
+    await page.getByLabel('文件排序').click();
+    await expect(page.locator('.studio-choice-list[role=listbox]')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.locator('#global-search').click({button:'right'});
+    await expect(page.locator('.togedoc-edit-menu.studio-popup')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({width:390,height:844});
+    await expect(page.locator('.topbar-space-picker')).toHaveCount(0);
+    await expect(page.locator('.space-picker')).toHaveCount(1);
+    await expect(page.locator('#global-search')).toBeVisible();
+    await expect.poll(() => page.locator('#global-search').evaluate(node=>node.getBoundingClientRect().width)).toBeGreaterThan(200);
+    await page.locator('.topbar button[aria-controls="workspace-nav"]').click();
+    await expect(drawer.locator('.space-picker')).toBeVisible();
+    await page.mouse.click(384, 420);
+    await expect(drawer).toHaveJSProperty('inert', true);
+    await expect(main).toHaveJSProperty('inert', false);
+    await page.setViewportSize({width:1440,height:920});
+    await expect(page.locator('.topbar-space-picker .space-picker')).toBeVisible();
+
     // A synthetic payload is sufficient to exercise authorization and HTTP range requests.
     const mockPackage = join(tmp, 'fixture.exe');
     const bytes = Buffer.concat([Buffer.from('MZ'),Buffer.alloc(1024)]);
@@ -102,9 +134,17 @@ test('local registration and Harness work without an upstream service', async ({
     const local = await context.newPage();
     local.on('pageerror', e => errors.push(e.message));
     await local.goto(desktop);
-    await local.locator('#team-space').click();
+    await local.locator('#topbar-team-space').click();
     const form = local.locator('.team-auth');
     await expect(form.getByLabel('服务器地址')).toHaveValue('');
+    if (process.env.DOCS_SCREENSHOT === '1') {
+      await local.evaluate(()=>document.fonts.ready);
+      await local.mouse.move(1,1);
+      await local.screenshot({path:'docs/client-connect.png', animations:'disabled'});
+    }
+    await form.getByLabel('服务器地址').click({button:'right'});
+    await expect(local.locator('.togedoc-edit-menu.studio-popup')).toBeVisible();
+    await local.keyboard.press('Escape');
     await form.getByLabel('服务器地址').fill(base);
     await form.getByRole('button', {name:'连接服务器'}).click();
     await form.getByLabel('邮箱').fill(email);
@@ -157,8 +197,34 @@ test('local registration and Harness work without an upstream service', async ({
     await local.getByRole('button',{name:'保存到服务器',exact:true}).click();
     await local.getByRole('button',{name:'返回团队文件',exact:true}).click();
     await local.reload();
-    await local.locator('#team-space').click();
+    await local.locator('#topbar-team-space').click();
     await expect(local.locator('.team-account-name')).toHaveText('编辑一');
+    await local.getByRole('button',{name:'退出账号'}).click();
+    await form.getByRole('button',{name:'切换服务器'}).click();
+    await form.getByRole('button',{name:'忘记此服务器'}).click();
+    await expect(form.getByLabel('服务器地址')).toHaveValue('');
+    // Switch to a second isolated organization. Even the same email address has no
+    // membership or cloud copies from the first site. The real network guard stays on.
+    const otherEnv={...env, DATA_DIR:join(tmp,'e2e-site-b'), PORT:String(await port()), ORGANIZATION_NAME:'Team B'};
+    const second='http://127.0.0.1:'+otherEnv.PORT;
+    boot(python, ['-m','e2e.site'], otherEnv);
+    await expect.poll(()=>fetch(second+'/api/health').then(r=>r.ok).catch(()=>false),{timeout:15000}).toBe(true);
+    const secondInvite=execFileSync(python,['-m','python_server.manage','invite'],{env:otherEnv,encoding:'utf8'}).trim();
+    await form.getByLabel('服务器地址').fill(second);
+    await form.getByRole('button', {name:'连接服务器'}).click();
+    await expect(local.locator('.team-auth-kicker')).toHaveText('Team B');
+    await form.getByRole('button',{name:'注册账号',exact:true}).click();
+    await form.getByLabel('显示名称').fill('编辑二');
+    await form.getByLabel('邮箱',{exact:true}).fill(email);
+    await form.getByLabel('密码',{exact:true}).fill(randomUUID());
+    await form.getByLabel('注册邀请码').fill(secondInvite);
+    await expect.poll(()=>form.getByAltText('六位数字验证码').evaluate(node=>node.naturalWidth)).toBeGreaterThan(20);
+    await form.getByLabel('人机验证').fill('483291');
+    await form.getByRole('button',{name:'注册并登录'}).click();
+    await expect(local.locator('.team-account-name')).toHaveText('编辑二');
+    await expect(local.locator('.team-current-server')).toHaveText(new URL(second).host);
+    await expect(local.getByText('独立云文档',{exact:true})).toHaveCount(0);
+    await expect(local.getByText('跨端协作',{exact:true})).toHaveCount(0);
     await local.getByRole('button',{name:'退出账号'}).click();
     await form.getByRole('button',{name:'切换服务器'}).click();
     await form.getByRole('button',{name:'忘记此服务器'}).click();

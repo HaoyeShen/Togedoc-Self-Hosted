@@ -7,11 +7,38 @@ const requestLimit = 2 * 1024 * 1024;
 const responseLimit = 8 * 1024 * 1024;
 const officeLimit = 20 * 1024 * 1024;
 const assets = new Map([
+  ['/studio-controls.mjs', ['public/studio-controls.mjs','text/javascript; charset=utf-8']],
+  ['/studio-controls.css', ['public/studio-controls.css','text/css; charset=utf-8']],
+  ['/assets/studio-public-sans.woff2', ['public/assets/studio-public-sans.woff2','font/woff2']],
+  ['/assets/studio-public-sans-OFL.txt', ['public/assets/studio-public-sans-OFL.txt','text/plain; charset=utf-8']],
+  ['/studio-editors.css', ['public/studio-editors.css', 'text/css; charset=utf-8']],
+  ['/studio-shell.css', ['public/studio-shell.css', 'text/css; charset=utf-8']],
+  ['/studio-motion.css', ['public/studio-motion.css', 'text/css; charset=utf-8']],
+  ['/katex/katex.min.css', ['node_modules/katex/dist/katex.min.css', 'text/css; charset=utf-8']],
   ['/workspace-motion.css',['public/workspace-motion.css','text/css; charset=utf-8']],
+  ['/studio-polish.css',['public/studio-polish.css','text/css; charset=utf-8']],
   ['/button-hints.mjs',['public/button-hints.mjs','text/javascript; charset=utf-8']],
   ['/control-surfaces.css',['public/control-surfaces.css','text/css; charset=utf-8']],
   ['/text-menu.css',['public/text-menu.css','text/css; charset=utf-8']],
   ['/text-menu.mjs',['public/text-menu.mjs','text/javascript; charset=utf-8']],
+  ['/assets/optimized/empty-studio.webp',['public/assets/optimized/empty-studio.webp','image/webp']],
+  ['/assets/optimized/icon-board.webp',['public/assets/optimized/icon-board.webp','image/webp']],
+  ['/assets/optimized/icon-folder.webp',['public/assets/optimized/icon-folder.webp','image/webp']],
+  ['/assets/optimized/icon-mind.webp',['public/assets/optimized/icon-mind.webp','image/webp']],
+  ['/assets/optimized/icon-python.webp',['public/assets/optimized/icon-python.webp','image/webp']],
+  ['/assets/optimized/icon-sheet.webp',['public/assets/optimized/icon-sheet.webp','image/webp']],
+  ['/assets/optimized/icon-slide.webp',['public/assets/optimized/icon-slide.webp','image/webp']],
+  ['/assets/optimized/icon-word.webp',['public/assets/optimized/icon-word.webp','image/webp']],
+  ['/assets/optimized/workspace-hero.webp',['public/assets/optimized/workspace-hero.webp','image/webp']],
+  ['/assets/workspace-hero.jpg',['public/assets/workspace-hero.jpg','image/jpeg']],
+  ['/assets/empty-studio.jpg',['public/assets/empty-studio.jpg','image/jpeg']],
+  ['/assets/icon-word.jpg',['public/assets/icon-word.jpg','image/jpeg']],
+  ['/assets/icon-sheet.jpg',['public/assets/icon-sheet.jpg','image/jpeg']],
+  ['/assets/icon-slide.jpg',['public/assets/icon-slide.jpg','image/jpeg']],
+  ['/assets/icon-mind.jpg',['public/assets/icon-mind.jpg','image/jpeg']],
+  ['/assets/icon-board.jpg',['public/assets/icon-board.jpg','image/jpeg']],
+  ['/assets/icon-python.jpg',['public/assets/icon-python.jpg','image/jpeg']],
+  ['/assets/icon-folder.jpg',['public/assets/icon-folder.jpg','image/jpeg']],
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
   ['/favicon.svg', ['public/favicon.svg', 'image/svg+xml']],
   ['/styles.css', ['public/styles.css', 'text/css; charset=utf-8']],
@@ -31,6 +58,16 @@ const assets = new Map([
 ]);
 for (const weight of [400, 500, 600]) {
   assets.set(`/dm-sans-${weight}.woff2`, [`node_modules/@fontsource/dm-sans/files/dm-sans-latin-${weight}-normal.woff2`, 'font/woff2']);
+}
+// Keep formula fonts offline and restrict requests to the faces shipped by KaTeX.
+for (const face of [
+  'AMS-Regular', 'Caligraphic-Bold', 'Caligraphic-Regular', 'Fraktur-Bold', 'Fraktur-Regular',
+  'Main-Bold', 'Main-BoldItalic', 'Main-Italic', 'Main-Regular', 'Math-BoldItalic', 'Math-Italic',
+  'SansSerif-Bold', 'SansSerif-Italic', 'SansSerif-Regular', 'Script-Regular', 'Size1-Regular',
+  'Size2-Regular', 'Size3-Regular', 'Size4-Regular', 'Typewriter-Regular',
+]) {
+  const name = 'KaTeX_' + face + '.woff2';
+  assets.set('/katex/fonts/' + name, ['node_modules/katex/dist/fonts/' + name, 'font/woff2']);
 }
 const commonHeaders = {
   'X-Content-Type-Options': 'nosniff',
@@ -563,7 +600,7 @@ async function handleOffice(request, path) {
     if (path === '/api/office/generate') {
       return Response.json(generatedFile(params.type, params.output), { headers: commonHeaders });
     }
-    if (!['word', 'sheet', 'slide', 'mind', 'python'].includes(params?.file?.type) || !params.file.content) {
+    if (!['word', 'sheet', 'slide', 'mind', 'board', 'python'].includes(params?.file?.type) || !params.file.content) {
       throw new RequestError('文档格式无效。');
     }
     if (params.password !== undefined && (typeof params.password !== 'string' || !params.password.length ||

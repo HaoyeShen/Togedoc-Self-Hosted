@@ -1,3 +1,6 @@
+import { installCloseGuard } from './close-guard.mjs';
+import { mountStudio } from './studio/studio-motion.ts';
+import { commentButton, cloudVersionsButton } from './discussion.mjs';
 import { editorActionBar } from './editor-actions.mjs';
 import { libraryControls, sortedFiles, libraryLayout } from './library-controls.mjs';
 import { mountProfile } from './profile-editor.mjs';
@@ -59,7 +62,7 @@ function viewer(body, file) {
         }
       }
     if (file.type === 'sheet')
-      for (const sheet of [file.content, ...file.content.extraSheets]) {
+      for (const sheet of [file.content, ...(file.content.extraSheets || [])]) {
         page.append(el('h2', '', sheet.name));
         const table = el('table');
         for (const [cell, v] of Object.entries(sheet.cells)) {
@@ -69,6 +72,43 @@ function viewer(body, file) {
         }
         page.append(table);
       }
+    if (file.type === 'board') {
+      const items = file.content.objects || [];
+      page.append(el('h2','', '白板 · ' + items.length));
+      const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+      const extent = [0,0,500,320];
+      for (const item of items) {
+        const obj=document.createElementNS(svg.namespaceURI, item.kind==='text'?'text':'polyline');
+        const color=/^#[\da-f]{6}$/i.test(item.color)?item.color:'#2563eb';
+        if (item.kind==='text') {
+          obj.setAttribute('x',item.x);
+          obj.setAttribute('y',item.y);
+          obj.setAttribute('font-size',item.size);
+          for (const [index,line] of item.text.split('\n').entries()) {
+            const row=document.createElementNS(svg.namespaceURI,'tspan');
+            row.textContent=line;
+            row.setAttribute('x',item.x);
+            row.setAttribute('dy',index ? item.size*1.35 : 0);
+            obj.append(row);
+          }
+          obj.setAttribute('fill',color);
+        } else {
+          const pts=item.points.length===1 ? [item.points[0],item.points[0]] : item.points;
+          obj.setAttribute('transform','translate('+item.x+' '+item.y+')');
+          obj.setAttribute('points',pts.join(' '));
+          obj.setAttribute('stroke-linecap','round');
+          obj.setAttribute('stroke-linejoin','round');
+          obj.setAttribute('stroke',color);
+          obj.setAttribute('stroke-width',item.size);
+          obj.setAttribute('fill','none');
+        }
+        svg.append(obj);
+      }
+      page.append(svg);
+      const box=svg.getBBox();
+      if (box.width||box.height) extent.splice(0,4,box.x-12,box.y-12,box.width+24,box.height+24);
+      svg.setAttribute('viewBox',extent.join(' '));
+    }
     if (file.type === 'python') page.append(el('pre', 'python-preview', file.content.source));
     if (file.type === 'mind') {
       const list = el('ul');
@@ -88,7 +128,7 @@ function viewer(body, file) {
   };
 }
 
-export function teamWorkspace({ root, editors, loadEditor, localFiles, openLocal, icon, toast, back, localCopy, onTeamDocument, draftPrompt, openGenerate }) {
+export function teamWorkspace({ root, editors, saveLocal, loadEditor, localFiles, openLocal, icon, toast, back, localCopy, onTeamDocument, draftPrompt, openGenerate }) {
   let token = localStorage.getItem(sessionKey) || sessionStorage.getItem(sessionKey),
     profile,
     team,
@@ -169,9 +209,9 @@ export function teamWorkspace({ root, editors, loadEditor, localFiles, openLocal
     creating = undefined;
   }
   function client(captured = token, origin = profile?.origin) {
-    return async (action, values = {}) => {
+    return async (action, values = {}, signal) => {
       const r = await fetch('/api/team', {
-        method: 'POST',
+        method: 'POST', signal,
         headers: { 'Content-Type': 'application/json', ...(captured && { 'X-Harness-Session': captured }) },
         body: JSON.stringify({ action, ...values, origin }),
       });
@@ -218,9 +258,29 @@ export function teamWorkspace({ root, editors, loadEditor, localFiles, openLocal
     control.setAttribute('aria-label', label);
     return control;
   }
+  const glassAssets = {
+    word: '/assets/icon-word.jpg',
+    sheet: '/assets/icon-sheet.jpg',
+    slide: '/assets/icon-slide.jpg',
+    mind: '/assets/icon-mind.jpg',
+    board: '/assets/icon-board.jpg',
+    python: '/assets/icon-python.jpg',
+    folder: '/assets/icon-folder.jpg',
+  };
   function formatMark(kind) {
-    const badge = el('span', 'team-format ' + kind);
-    badge.append(mark(formats[kind].icon));
+    const badge = el('span', 'team-format file-icon-glass ' + kind);
+    const src = glassAssets[kind];
+    if (src) {
+      const img = el('img', 'file-icon-img');
+      img.srcset = src.replace('/assets/', '/assets/optimized/').replace('.jpg', '.webp') + ' 1x';
+      img.src = src;
+      img.alt = '';
+      img.setAttribute('aria-hidden', 'true');
+      img.loading = 'lazy';
+      badge.append(img);
+    } else {
+      badge.append(mark(formats[kind].icon));
+    }
     return badge;
   }
   function avatar(name, source) {
@@ -241,7 +301,15 @@ export function teamWorkspace({ root, editors, loadEditor, localFiles, openLocal
     card.append(el('h2', '', title));
     return card;
   }
+  const headerSlot = document.getElementById('editor-header-slot');
+  let releaseTeamScene;
   function resetPane() {
+    releaseTeamScene?.();
+    releaseTeamScene = undefined;
+    if (headerSlot.querySelector('.team-document-head')) {
+      headerSlot.replaceChildren();
+      headerSlot.hidden = true;
+    }
     if (modal) {
       modal.close();
       modal.remove();
@@ -260,6 +328,10 @@ export function teamWorkspace({ root, editors, loadEditor, localFiles, openLocal
     if (account) {
       const identity = el('div', 'team-account');
       identity.title = profile.user.email;
+      const site = el('span', 'team-current-server', new URL(profile.origin).host);
+      site.title = profile.origin;
+      site.dataset.i18nSkip = '';
+      identity.append(site);
       identity.append(avatar(profile.user.name, profile.user.avatar), el('span', 'team-account-name', profile.user.name));
       identity.append(button('编辑个人资料',editProfile,'team-signout'));
       if (logout) identity.append(button('退出账号', logout, 'team-signout'));
@@ -296,17 +368,29 @@ export function teamWorkspace({ root, editors, loadEditor, localFiles, openLocal
     return art;
   }
   function hero(title, subtitle, ...controls) {
-    const banner = el('header', 'team-hero');
-    const copy = el('div', 'team-hero-copy');
-    copy.append(el('h1', '', title));
+    const banner = el('header', 'team-hero workspace-hero');
+    const bg = el('img', 'workspace-hero-bg');
+    bg.srcset = '/assets/optimized/workspace-hero.webp 1x';
+    bg.src = '/assets/workspace-hero.jpg';
+    bg.alt = '';
+    bg.setAttribute('aria-hidden', 'true');
+    const veil = el('div', 'workspace-hero-veil');
+    veil.setAttribute('aria-hidden', 'true');
+    const copy = el('div', 'team-hero-copy workspace-hero-content');
+    const heading = el('h1','',title);
+    heading.dataset.i18nSkip = '';
+    copy.append(heading);
     if (subtitle) copy.append(el('p', '', subtitle));
     if (controls.length) {
-      const items = el('div', 'team-hero-actions');
+      const items = el('div', 'team-hero-actions workspace-hero-actions');
       items.append(...controls);
       copy.append(items);
     }
-    banner.append(copy, paperArt());
+    const scene = el('div','studio-scene');
+    scene.setAttribute('aria-hidden','true');
+    banner.append(bg,scene,veil,copy);
     body.append(banner);
+    releaseTeamScene = mountStudio(scene);
   }
   async function login(register = false, policy) {
     const turn = ++version;
@@ -337,7 +421,13 @@ export function teamWorkspace({ root, editors, loadEditor, localFiles, openLocal
     route('返回本地文件', back);
     const panel = el('div', 'team-auth-panel');
     const intro = el('div', 'team-auth-intro');
-    intro.append(paperArt(), el('h1', '', '团队与云文档'));
+    const artwork = el('figure', 'auth-visual-frame');
+    const image = el('img');
+    image.src = '/assets/optimized/workspace-hero.webp';
+    image.alt = '';
+    artwork.append(image);
+    intro.append(el('span', 'team-auth-kicker', 'Togedoc'), el('h1', '', '组织服务器'),
+      el('p', '', info.locked ? '此设备的服务器由组织管理员指定。' : '输入管理员提供的 HTTPS 地址。本机测试可以使用 HTTP。'), artwork);
     const form = el('form', 'team-auth');
     const address = entry('服务器地址', 'url', 2048);
     address.control.placeholder = 'https://docs.example.org';
@@ -380,14 +470,27 @@ export function teamWorkspace({ root, editors, loadEditor, localFiles, openLocal
     route('返回本地文件', back);
     const panel = el('div', 'team-auth-panel');
     const intro = el('div', 'team-auth-intro');
+    const kicker = el('span', 'team-auth-kicker', policy.organization || 'Togedoc');
+    kicker.dataset.i18nSkip = '';
+    const frame = el('figure', 'auth-visual-frame');
+    const artImg = el('img');
+    artImg.srcset = '/assets/optimized/workspace-hero.webp 1x';
+    artImg.src = '/assets/workspace-hero.jpg';
+    artImg.alt = '';
+    artImg.setAttribute('aria-hidden', 'true');
+    frame.append(artImg);
     intro.append(
-      paperArt(),
+      kicker,
       el('h1', '', '团队与云文档'),
+      el('p', '', '登录账号即可在桌面端与网页版之间实时协作、同步个人云文档并管理团队空间。'),
+      frame,
     );
     const form = el('form', 'team-auth');
     const request = client(null, policy.origin);
     const site = el('div', 'team-server-row');
-    site.append(el('span', 'team-server', policy.origin));
+    const server = el('span', 'team-server', policy.origin);
+    server.dataset.i18nSkip = '';
+    site.append(server);
     if (!policy.locked) site.append(button('切换服务器', () => selectServer(policy), 'team-text-button'));
     form.append(el('h2', '', register ? '创建 Togedoc 账号' : '登录 Togedoc'));
     form.append(site);
@@ -620,12 +723,12 @@ export function teamWorkspace({ root, editors, loadEditor, localFiles, openLocal
     hero(
       current?.name || '团队工作区',
       current ? '我的权限 · ' + (roleNames[current.role] || current.role) : '',
-      tool('团队管理', manage, 'users', 'team-button team-primary'),
+      tool('团队管理', manage, 'users', 'team-button team-primary primary'),
       ...(current ? [choose] : []),
     );
     const meter = el('section','cloud-storage team-storage');
     meter.setAttribute('aria-label','我的云存储');
-    body.append(meter);
+    body.querySelector('.team-route').insertBefore(meter,body.querySelector('.team-account'));
     paintUsage(meter,profile);
     paintUsage(sidebarUsage,profile);
     sidebarUsage.hidden = false;
@@ -736,12 +839,12 @@ export function teamWorkspace({ root, editors, loadEditor, localFiles, openLocal
       );
       body.append(card);
     } else {
-      const create = section('新建文档', 'team-create');
-      const cards = el('div', 'team-formats');
+      const create = section('新建文件', 'team-create create-section');
+      const cards = el('div', 'team-formats create-cards');
       for (const kind of kinds) {
-        const tile = button('', () => composer(kind), 'team-create-tile ' + kind);
+        const tile = button('', () => composer(kind), 'team-create-tile office-create-card ' + kind);
         tile.setAttribute('aria-label', '新建' + formats[kind].label);
-        tile.append(formatMark(kind), el('strong', '', formats[kind].label), mark('plus', 'team-tile-plus'));
+        tile.append(formatMark(kind), el('strong', '', formats[kind].label), mark('plus', 'team-tile-plus office-create-plus'));
         cards.append(tile);
       }
       create.append(cards);
@@ -780,7 +883,7 @@ export function teamWorkspace({ root, editors, loadEditor, localFiles, openLocal
         return f.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
       }));
       if (!items.length) {
-        const empty = el('div', 'team-empty');
+        const empty = el('div', 'team-empty studio-empty');
         const text = failedScopes[libraryScope]
           ? '暂时无法获取这份文件列表'
           : query
@@ -788,7 +891,14 @@ export function teamWorkspace({ root, editors, loadEditor, localFiles, openLocal
             : { all: '还没有文件', local:'当前项目还没有本地文件', team: '团队还没有协作文档', personal: '还没有个人云文档', shared: '还没有人向你分享文档' }[
                 libraryScope
               ];
-        empty.append(mark(query ? 'search' : 'folder'), el('p', '', text));
+        const art = el('div', 'empty-art');
+        const img = el('img', 'empty-art-img');
+        img.srcset = '/assets/optimized/empty-studio.webp 1x';
+        img.src = '/assets/empty-studio.jpg';
+        img.alt = '';
+        img.setAttribute('aria-hidden', 'true');
+        art.append(img);
+        empty.append(art, el('h3', '', text));
         if (query)
           empty.append(
             button(
@@ -1053,9 +1163,12 @@ export function teamWorkspace({ root, editors, loadEditor, localFiles, openLocal
       badge = el('span', 'team-badge', '正在连接…'),
       people = el('span', 'team-people');
     const area = el('div', 'office-editor-body'),
-      top = el('div', 'office-document-head');
+      top = el('div', 'office-document-head team-document-head');
     const identity = el('div', 'office-identity');
-    identity.append(el('strong', '', file.name), badge);
+    const title = el('strong','team-document-name',file.name);
+    title.dataset.i18nSkip = '';
+    badge.classList.add('office-save');
+    identity.append(title, badge);
     const syncButton = button(file.mode === 'personal' ? '立即同步' : '保存到服务器', async () => {
       area.contains(document.activeElement) && document.activeElement.blur();
       await connection.sync();
@@ -1083,7 +1196,19 @@ export function teamWorkspace({ root, editors, loadEditor, localFiles, openLocal
         if (!syncButton.hidden && !syncButton.disabled) syncButton.click();
       }
     });
-    top.append(leave, identity, people, syncButton, local, recover);
+    leave.className = 'office-back icon-button';
+    leave.setAttribute('aria-label','返回团队文件');
+    leave.dataset.tip = '返回团队文件';
+    leave.replaceChildren(mark('arrow-left'));
+    syncButton.classList.add('save-now','primary');
+    local.classList.add('export-action');
+    local.setAttribute('aria-label','另存到本地');
+    local.dataset.tip = '另存到本地';
+    local.replaceChildren(mark('download'),el('span','document-action-label','另存到本地'));
+    const tools = el('div','office-document-actions');
+    tools.append(syncButton,local,recover);
+    people.dataset.i18nSkip = '';
+    top.append(leave,el('span','office-head-divider'),formatMark(file.type),identity,people,tools);
     let native,
       baseline,
       connection,
@@ -1140,16 +1265,20 @@ export function teamWorkspace({ root, editors, loadEditor, localFiles, openLocal
     baseline = structuredClone(file.content);
     function changed() {
       if (!connection.writable) return;
-      if (file.type !== 'python') writeModel(connection.doc, file.type, baseline, file.content);
+      if (!['word', 'python', 'board'].includes(file.type)) writeModel(connection.doc, file.type, baseline, file.content);
       baseline = structuredClone(file.content);
     }
     resetPane();
     root.classList.add('team-editing');
     workspaceTitle.textContent = '编辑文档';
-    body.append(top, editorActionBar(area, file.type, connection.writable, openGenerate), area);
+    headerSlot.replaceChildren(top);
+    headerSlot.hidden = false;
+    body.append(editorActionBar(area, file.type, connection.writable, openGenerate), area);
     try {
-      native = connection.writable
-        ? editors[file.type](area, file, changed, toast, { draftPrompt }, connection.doc)
+      native = connection.writable || file.type === 'board'
+        ? editors[file.type](area, file, changed, toast, {
+          draftPrompt, saveLocal, editable: connection.writable, awareness: connection.awareness,
+        }, connection.doc)
         : viewer(area, file);
     } catch (e) {
       await connection.close();
@@ -1157,6 +1286,35 @@ export function teamWorkspace({ root, editors, loadEditor, localFiles, openLocal
       throw e;
     }
     syncButton.hidden = !connection.writable;
+    if (file.mode === 'team') {
+      const comments = commentButton(body,file,{ api, user:profile.user.id, canResolve:connection.writable });
+      const history = cloudVersionsButton(body,file,{
+        api,connection,
+        async reopen() {
+          if (active?.file !== file) return;
+          await finish(true);
+          try { await edit(file); } catch (e) { await home(); report(e); }
+        },
+        preview(parent,title,content) {
+          const dialog=el('dialog','team-version-preview');
+          const heading=el('header','discussion-head');
+          const label=el('h2','',title);
+          label.dataset.i18nSkip='';
+          heading.append(label,action('关闭',()=>dialog.close(),'office-button'));
+          const view=el('div','team-version-body');
+          view.dataset.i18nSkip='';
+          dialog.append(heading,view);
+          parent.append(dialog);
+          dialog.showModal();
+          let instance;
+          try { instance=viewer(view,{...file,content}); }
+          catch (error) { dialog.remove(); throw error; }
+          dialog.addEventListener('close',()=>{ instance?.destroy?.(); dialog.remove(); },{once:true});
+        },
+      });
+      tools.insertBefore(comments,local);
+      tools.insertBefore(history,local);
+    }
     const opened = { connection, file, area, native, recover, agentId: crypto.randomUUID(), revision: 0, closing: false };
     opened.refreshAfterEdit = (focus) => {
       file.content = readModel(connection.doc, file.type);
@@ -1165,7 +1323,7 @@ export function teamWorkspace({ root, editors, loadEditor, localFiles, openLocal
     };
     active = opened;
     connection.doc.on('update', () => { opened.revision++; });
-    if (connection.writable && profile?.user.id === file.owner) {
+    if (file.type !== 'board' && connection.writable && profile?.user.id === file.owner) {
       onTeamDocument({ id: opened.agentId, type: file.type, name: file.name, online: true,
         permissionKey: 'cloud:' + file.owner + ':' + file.id });
     }
@@ -1216,12 +1374,7 @@ export function teamWorkspace({ root, editors, loadEditor, localFiles, openLocal
     }
   }
   setInterval(backgroundSync, 5 * 60000);
-  window.addEventListener('beforeunload', (e) => {
-    if (active?.connection.unsaved) {
-      e.preventDefault();
-      e.returnValue = '';
-    }
-  });
+  installCloseGuard(() => active);
   return {
     previewFile(target) {
       return visible && active && !active.closing && token && active.connection.writable &&

@@ -1,12 +1,22 @@
+import { contextActions } from './context-actions.mjs';
 import { uuidv4 } from 'lib0/random';
-import { emptySlide, limits, slideLayouts, slideThemes, validColor } from '../model.mjs';
+import { embeddedImage, emptySlide, limits, slideLayouts, validColor } from '../model.mjs';
 import { slideDimensions, slideTransitions, transitionOptions } from '../slide-model.mjs';
 import { action, editDialog, el, field, iconAction, iconColor, iconSelect, imageField, toolGroup, toolPages } from './ui.mjs';
 import { slideObjectEditor } from './slide-objects.mjs';
-import { slideColor, slideFurniture, slideShow, slideTransitionDialog } from './slide-show.mjs';
+import { positionSlidePicture, slideColor, slideFurniture, slideShow, slideTransitionDialog } from './slide-show.mjs';
 import { slideDesign, slideReview, slideViews } from './slide-tools.mjs';
 import { agentTool } from './office-review.mjs';
 import { screenRecorder } from './office-capture.mjs';
+
+const STUDIO_THEMES = [
+  ['#ffffff', '纯净白'],
+  ['#eff6ff', '钴蓝浅雾'],
+  ['#0f172a', '深空午夜'],
+  ['#f8fafc', '浅岩灰'],
+  ['#fef3c7', '暖琥珀'],
+  ['#f5f3ff', '极光紫'],
+];
 
 export function slideEditor(host, file, save, toast, context) {
   let { slides } = file.content;
@@ -32,17 +42,16 @@ export function slideEditor(host, file, save, toast, context) {
   noteLabel.append(notes);
   const picture = el('img', 'slide-picture');
   picture.alt = '';
+  const counterPill = el('div', 'slide-counter-pill', '第 1 / 1 页');
   preview.append(title, body, picture);
-  main.append(preview, noteLabel);
+  main.append(preview, counterPill, noteLabel);
   work.append(rail, main);
   host.append(tools, work);
   const layout = iconSelect('slide', '幻灯片版式', Object.entries(slideLayouts), 'cover');
-  const theme = iconSelect('palette', '背景预设', [
-    ['', '背景预设'], ...slideThemes.map((color, index) =>
-      [color, ['鼠尾草', '雾蓝', '暖杏', '淡紫', '米黄', '白色'][index]])], '');
-  const color = iconColor('palette', '背景颜色', '#e8eee4');
-  const titleColor = iconColor('heading', '标题颜色', '#2f513b');
-  const bodyColor = iconColor('text', '正文颜色', '#405944');
+  const theme = iconSelect('palette', '背景预设', [['', '背景预设'], ...STUDIO_THEMES], '');
+  const color = iconColor('palette', '背景颜色', '#ffffff');
+  const titleColor = iconColor('heading', '标题颜色', '#0f172a');
+  const bodyColor = iconColor('text', '正文颜色', '#475569');
   let pendingImage;
   const image = imageField(src => {
     if (destroyed || !pendingImage || !slides.includes(pendingImage)) return;
@@ -53,8 +62,10 @@ export function slideEditor(host, file, save, toast, context) {
   const add = iconAction('sheet-plus', '添加幻灯片', () => {
     if (slides.length >= limits.slides) return;
     const slide = emptySlide();
+    slide.color = getDeck().master?.background || '#ffffff';
+    slide.titleColor = '#0f172a';
+    slide.bodyColor = '#475569';
     if (current().section) slide.section = current().section;
-    if (getDeck().master?.background) slide.color = getDeck().master.background;
     slides.splice(index + 1, 0, slide);
     index++;
     save();
@@ -68,12 +79,15 @@ export function slideEditor(host, file, save, toast, context) {
     renderSlide(true);
   });
   const remove = iconAction('remove', '删除幻灯片', () => {
-    if (slides.length < 2 || !confirm('删除当前幻灯片？')) return;
-    const [removed] = slides.splice(index, 1);
-    if (getDeck().show?.sequence) getDeck().show.sequence = getDeck().show.sequence.filter(id => id !== removed.id);
-    index = Math.min(index, slides.length - 1);
-    save();
-    renderSlide(true);
+    if (slides.length < 2) return;
+    editDialog(host, '删除当前幻灯片？', [], () => {
+      if (slides.length < 2) return;
+      const [removed] = slides.splice(index, 1);
+      if (getDeck().show?.sequence) getDeck().show.sequence = getDeck().show.sequence.filter(id => id !== removed.id);
+      index = Math.min(index, slides.length - 1);
+      save();
+      renderSlide(true);
+    }, '删除');
   });
   function move(delta) {
     const next = index + delta;
@@ -90,11 +104,50 @@ export function slideEditor(host, file, save, toast, context) {
     save();
     renderSlide();
   });
+  const imagePlacement = iconAction('layout', '图片位置与大小', () => {
+    const slide = current();
+    if (!slide.image) return;
+    const fields = [
+      ['imageX', '水平位置', 65, -100],
+      ['imageY', '垂直位置', 23, -100],
+      ['imageWidth', '图片宽度', 30, 1],
+      ['imageHeight', '图片高度', 58, 1],
+    ].map(([key, label, fallback, min]) => {
+      const initial = String(slide[key] ?? fallback);
+      const input = field('input', label, initial);
+      input.type = 'number';
+      input.min = String(min);
+      input.max = '100';
+      input.step = 'any';
+      input.required = true;
+      return [key, label + '（%）', input, initial];
+    });
+    editDialog(host, '图片位置与大小', fields.map(([, label, input]) => [label, input]), () => {
+      for (const [key, , input, initial] of fields) {
+        if (input.value === initial) continue;
+        const val = Number(input.value);
+        if (Number.isFinite(val)) slide[key] = Math.max(Number(input.min), Math.min(100, val));
+      }
+      save();
+      renderSlide();
+    });
+  });
   const notesButton = iconAction('notes', '显示或隐藏演讲备注', () => {
     noteLabel.hidden = !noteLabel.hidden;
     notesButton.setAttribute('aria-pressed', String(!noteLabel.hidden));
   });
   notesButton.setAttribute('aria-pressed', 'true');
+  const applyThemeAll = iconAction('copy', '将当前配色应用到全部页面', () => {
+    const src = current();
+    for (const s of slides) {
+      s.color = src.color;
+      s.titleColor = src.titleColor;
+      s.bodyColor = src.bodyColor;
+    }
+    save();
+    renderSlide();
+    toast('已将当前配色应用到全部幻灯片。');
+  });
   const show = slideShow(host, getDeck, () => index, save);
   const recording = screenRecorder(host, context, toast);
   show.onClose(recording.closeShow);
@@ -137,9 +190,9 @@ export function slideEditor(host, file, save, toast, context) {
   });
   toolPages(tools, [
     ['开始与节', 'slide', toolGroup(add, duplicate, up, down, remove, section), toolGroup(notesButton, hideSlide)],
-    ['设计与母版', 'palette', ...design.groups, toolGroup(layout.control, theme.control, color.control),
+    ['设计与母版', 'palette', ...design.groups, toolGroup(layout.control, theme.control, color.control, applyThemeAll),
       toolGroup(titleColor.control, bodyColor.control)],
-    ['插入与对象', 'shape', toolGroup(iconAction('image', '插入图片', () => { pendingImage = current(); image.click(); }), removeImage, image),
+    ['插入与对象', 'shape', toolGroup(iconAction('image', '插入图片', () => { pendingImage = current(); image.click(); }), imagePlacement, removeImage, image),
       objects.basic, objects.insert, objects.artwork],
     ['动画', 'animation', objects.animation],
     ['切换', 'transition', toolGroup(transition.control, iconAction('layout', '切换选项', () => slideTransitionDialog(host, current(), save, show)),
@@ -156,8 +209,8 @@ export function slideEditor(host, file, save, toast, context) {
   function blockEditing(event) {
     if (!getDeck().review?.locked) return;
     const page = event.target.closest('.office-tool-page');
-    if (!page || ['放映', '审阅'].includes(page.getAttribute('aria-label'))) return;
-    if (page.getAttribute('aria-label') === '视图与排列' && !objects.arrange.contains(event.target) &&
+    if (!page || ['放映', '审阅'].includes(page.dataset.toolSection)) return;
+    if (page.dataset.toolSection === '视图与排列' && !objects.arrange.contains(event.target) &&
         !objects.formatting.contains(event.target)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -174,6 +227,24 @@ export function slideEditor(host, file, save, toast, context) {
         views.showNormal();
         renderSlide();
       }, 'slide-thumb');
+      item.dataset.slideId = slide.id;
+      contextActions(item, () => {
+        const locked = getDeck().review?.locked;
+        const pick = fn => () => {
+          if (getDeck().review?.locked || !item.isConnected || !slides.includes(slide)) return;
+          index = slides.indexOf(slide);
+          views.showNormal();
+          renderSlide();
+          fn();
+        };
+        return {
+          addSlide: !locked && slides.length < limits.slides ? pick(() => add.click()) : null,
+          duplicateSlide: !locked && slides.length < limits.slides ? pick(() => duplicate.click()) : null,
+          moveUp: !locked && position > 0 ? pick(() => move(-1)) : null,
+          moveDown: !locked && position + 1 < slides.length ? pick(() => move(1)) : null,
+          removeSlide: !locked && slides.length > 1 ? pick(() => remove.click()) : null,
+        };
+      });
       item.classList.toggle('slide-thumb-hidden', Boolean(slide.hidden));
       item.setAttribute('aria-label', '第 ' + (position + 1) + ' 页' + (slide.title ? ' ' + slide.title : ''));
       item.setAttribute('aria-pressed', String(index === position));
@@ -199,17 +270,23 @@ export function slideEditor(host, file, save, toast, context) {
     preview.style.setProperty('--slide-ratio', dimensions.width / dimensions.height);
     preview.style.backgroundColor = slideColor(slide, deck);
     slideFurniture(preview, deck, index, slides.length);
-    color.sync(validColor(slide.color));
-    titleColor.sync(validColor(slide.titleColor, '#2f513b'));
-    bodyColor.sync(validColor(slide.bodyColor, '#405944'));
+    counterPill.textContent = `第 ${index + 1} / ${slides.length} 页${slide.section ? ' · ' + slide.section : ''}`;
+    color.sync(validColor(slide.color, '#ffffff'));
+    titleColor.sync(validColor(slide.titleColor, '#0f172a'));
+    bodyColor.sync(validColor(slide.bodyColor, '#475569'));
     title.style.color = titleColor.input.value;
     body.style.color = bodyColor.input.value;
     layout.input.value = slide.layout;
     transition.input.value = slide.transition ?? 'none';
-    theme.input.value = slideThemes.includes(slide.color) ? slide.color : '';
-    picture.hidden = removeImage.hidden = !slide.image;
-    if (slide.image) picture.src = slide.image;
-    else picture.removeAttribute('src');
+    const presetColors = STUDIO_THEMES.map(([c]) => c);
+    theme.input.value = presetColors.includes(slide.color) ? slide.color : '';
+    const safeImg = embeddedImage(slide.image) ? slide.image : '';
+    picture.hidden = removeImage.hidden = imagePlacement.hidden = !safeImg;
+    if (safeImg) {
+      picture.src = safeImg;
+      picture.alt = '幻灯片插图';
+      positionSlidePicture(picture, slide);
+    } else picture.removeAttribute('src');
     add.disabled = duplicate.disabled = slides.length >= limits.slides;
     remove.disabled = slides.length < 2;
     hideSlide.setAttribute('aria-pressed', String(Boolean(slide.hidden)));
@@ -239,11 +316,19 @@ export function slideEditor(host, file, save, toast, context) {
     save();
   });
   color.input.addEventListener('change', () => {
-    theme.input.value = slideThemes.includes(color.input.value) ? color.input.value : '';
+    const presetColors = STUDIO_THEMES.map(([c]) => c);
+    theme.input.value = presetColors.includes(color.input.value) ? color.input.value : '';
   });
   theme.input.addEventListener('change', () => {
     if (!theme.input.value) return;
     current().color = theme.input.value;
+    if (theme.input.value === '#0f172a') {
+      current().titleColor = '#f8fafc';
+      current().bodyColor = '#cbd5e1';
+    } else {
+      current().titleColor = '#0f172a';
+      current().bodyColor = '#475569';
+    }
     save();
     renderSlide();
   });

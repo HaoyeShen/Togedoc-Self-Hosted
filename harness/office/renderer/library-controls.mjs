@@ -4,7 +4,7 @@ const sorting = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' 
 const key = 'togedoc-harness-library-';
 export function libraryLayout() {
   return { sort: localStorage.getItem(key+'sort') === 'name' ? 'name' : 'updated',
-    view: localStorage.getItem(key+'view') === 'grid' ? 'grid' : 'list' };
+    view: localStorage.getItem(key+'view') === 'list' ? 'list' : 'grid' };
 }
 export function sortedFiles(files) {
   const byName = libraryLayout().sort === 'name';
@@ -23,8 +23,9 @@ export function libraryControls(redraw) {
       localStorage.setItem(key+'view',value);
       redraw();
       const area = document.querySelector('.team-workspace:not([hidden])') || document.querySelector('.office-library');
-      area?.querySelector('[aria-label="'+label+'"]')?.focus({ preventScroll:true });
+      area?.querySelector('[data-view-mode="'+value+'"]')?.focus({ preventScroll:true });
     });
+    button.dataset.viewMode = value;
     button.setAttribute('aria-pressed',String(view === value));
     bar.append(button);
   }

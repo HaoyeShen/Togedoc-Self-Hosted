@@ -46,12 +46,12 @@ const tools = [
   ["pan", "平移", Hand],
 ] as const;
 const palette = [
-  "#294b3a",
-  "#317bd0",
-  "#e29b33",
-  "#c34f5c",
-  "#8865c0",
-  "#202934",
+  "#2563eb",
+  "#0284c7",
+  "#d97706",
+  "#e11d48",
+  "#7c3aed",
+  "#0f172a",
 ];
 
 function replaceText(text: Y.Text, next: string) {
@@ -369,29 +369,34 @@ export default function BoardEditor({
                 data-kind={item.kind}
                 transform={`translate(${item.x} ${item.y})`}
               >
-                {item.kind === "pen" ? (
-                  <>
-                    {item.points!.length === 1 ? (
-                      <circle r={item.size / 2} fill={item.color} />
-                    ) : (
+                {item.kind === "pen" ? (() => {
+                  const pts = Array.isArray(item.points) ? item.points : [];
+                  if (!pts.length) return null;
+                  const poly = pts.map((p) => p.join(",")).join(" ");
+                  return (
+                    <>
+                      {pts.length === 1 ? (
+                        <circle r={item.size / 2} fill={item.color} />
+                      ) : (
+                        <polyline
+                          points={poly}
+                          fill="none"
+                          stroke={item.color}
+                          strokeWidth={item.size}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      )}
                       <polyline
-                        points={item.points!.map((p) => p.join(",")).join(" ")}
+                        points={poly}
                         fill="none"
-                        stroke={item.color}
-                        strokeWidth={item.size}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
+                        stroke="transparent"
+                        strokeWidth={Math.max(12, item.size)}
+                        pointerEvents="stroke"
                       />
-                    )}
-                    <polyline
-                      points={item.points!.map((p) => p.join(",")).join(" ")}
-                      fill="none"
-                      stroke="transparent"
-                      strokeWidth={Math.max(12, item.size)}
-                      pointerEvents="stroke"
-                    />
-                  </>
-                ) : typing === item.id && editable && !narrow ? (
+                    </>
+                  );
+                })() : typing === item.id && editable && !narrow ? (
                   <foreignObject
                     x={-3}
                     y={-3}

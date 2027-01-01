@@ -16,7 +16,7 @@ import * as Y from "yjs";
 import FontColor from "../components/FontColor";
 import { uuidv4 } from "lib0/random";
 import { Plus, Trash2, GitBranch, Workflow, Download } from "lucide-react";
-const palette = ["#47785d", "#6986bd", "#d88a4a", "#9870b5", "#b96c76"];
+const palette = ["#2563eb", "#0284c7", "#d97706", "#7c3aed", "#e11d48"];
 const measure = document.createElement("canvas").getContext("2d")!;
 function card(label: string) {
   const fontSize = window.matchMedia("(max-width: 760px)").matches ? 16 : 13;
@@ -33,7 +33,7 @@ function card(label: string) {
   return { lines, fontSize, width: Math.max(76, Math.ceil(widest) + 36), height: Math.max(44, 20 * lines.length + 18) };
 }
 function nodeTextColor(node: { textColor?: string; parent?: string }) {
-  return node.textColor && /^#[0-9a-f]{6}$/i.test(node.textColor) ? node.textColor : node.parent ? "#384f40" : "#ffffff";
+  return node.textColor && /^#[0-9a-f]{6}$/i.test(node.textColor) ? node.textColor : node.parent ? "#0f172a" : "#ffffff";
 }
 export default function MindEditor({
   doc,
@@ -77,7 +77,9 @@ export default function MindEditor({
       return true;
     });
     setNodes(
-      visible.map((n) => ({
+      visible.map((n) => {
+        const size = card(n.label);
+        return {
         id: n.id,
         position: { x: n.x, y: n.y },
         selected: n.id === selected,
@@ -89,14 +91,14 @@ export default function MindEditor({
           background: n.parent ? "#fff" : n.color,
           color: nodeTextColor(n),
           borderRadius: 12,
-          width: card(n.label).width,
+          width: size.width,
           padding: 0,
-          boxShadow: "0 5px 18px #22332c08",
+          boxShadow: "0 5px 18px #1e293b08",
         },
         data: {
           label: (
-            <div className="mind-node-label" style={{height:card(n.label).height}}>
-              <textarea style={{fontSize:card(n.label).fontSize}} rows={card(n.label).lines.length} spellCheck={false}
+            <div className="mind-node-label" style={{height:size.height}}>
+              <textarea style={{fontSize:size.fontSize}} rows={size.lines.length} spellCheck={false}
                 aria-label={`节点 ${n.label}`}
                 value={n.label}
                 className="nodrag"
@@ -110,7 +112,8 @@ export default function MindEditor({
             </div>
           ),
         },
-      })),
+      };
+      }),
     );
     setEdges(
       visible
@@ -198,6 +201,7 @@ export default function MindEditor({
     const all = [...index.keys()].map((id) =>
       doc.getMap<any>("node:" + id).toJSON(),
     );
+    if (!all.length) return;
     const sizes = new Map(all.map(n => [n.id, card(n.label)]));
     const box = (node: typeof all[number]) => sizes.get(node.id)!;
     const minX = Math.min(...all.map((n) => n.x)) - 45,
@@ -259,7 +263,7 @@ export default function MindEditor({
           整理布局
         </button>
         <FontColor label="节点字色" value={selectedNode.get("textColor")}
-          fallback={selectedNode.get("parent") ? "#384f40" : "#ffffff"} disabled={!editable || !index.has(selected)}
+          fallback={selectedNode.get("parent") ? "#0f172a" : "#ffffff"} disabled={!editable || !index.has(selected)}
           onChange={(color) => color ? selectedNode.set("textColor", color) : selectedNode.delete("textColor")} />
         <button onClick={()=>toggleBranch(selected)}>{collapsed.has(selected)?"展开分支":"折叠分支"}</button><span className="toolbar-spacer" /><button onClick={outline}>导出大纲</button>
         <button onClick={download}>
@@ -291,11 +295,11 @@ export default function MindEditor({
               });
           }}
         >
-          <Background color="#cdd6cb" gap={24} size={1} />
+          <Background color="#cbd5e1" gap={24} size={1} />
           <Controls showInteractive={false} />
           <MiniMap
-            nodeColor={(n) => String(n.style?.borderColor || "#47785d")}
-            maskColor="#eef2ec88"
+            nodeColor={(n) => String(n.style?.borderColor || "#2563eb")}
+            maskColor="#f1f5f988"
           />
         </ReactFlow>
       </div>

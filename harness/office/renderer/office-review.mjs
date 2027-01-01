@@ -1,16 +1,29 @@
 import { action, el, iconAction } from './ui.mjs';
-import OpenCC from 'opencc-js';
 
 const converters = new Map();
-export function convertChinese(text, simplified) {
-  if (!converters.has(simplified)) converters.set(simplified, OpenCC.Converter(simplified ? { from: 't', to: 'cn' } : { from: 'cn', to: 't' }));
-  return converters.get(simplified)(text);
+let openccPromise;
+async function getConverter(simplified) {
+  if (!converters.has(simplified)) {
+    openccPromise ??= import('opencc-js').then(m => m.default ?? m);
+    const OpenCC = await openccPromise;
+    converters.set(simplified, OpenCC.Converter(simplified ? { from: 't', to: 'cn' } : { from: 'cn', to: 't' }));
+  }
+  return converters.get(simplified);
+}
+export async function convertChinese(text, simplified) {
+  return (await getConverter(simplified))(text);
 }
 
 export function conversionTools(change) {
   return [
-    iconAction('text', '简体转繁体', () => change(text => convertChinese(text, false))),
-    iconAction('text', '繁体转简体', () => change(text => convertChinese(text, true))),
+    iconAction('text', '简体转繁体', async () => {
+      const fn = await getConverter(false);
+      change(fn);
+    }),
+    iconAction('text', '繁体转简体', async () => {
+      const fn = await getConverter(true);
+      change(fn);
+    }),
   ];
 }
 

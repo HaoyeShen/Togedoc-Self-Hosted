@@ -21,6 +21,9 @@ import {
 } from "lucide-react";
 import { sheetMaps, writeSheet } from "../sheet-model";
 import { calculate, colName, colIndex } from "../formula";
+
+const sortText = new Intl.Collator("zh-CN", { numeric: true });
+
 export default function SheetEditor({
   doc,
   editable,
@@ -68,8 +71,10 @@ export default function SheetEditor({
     return () => observer.disconnect();
   }, [sheetId, cols]);
   const query = filterOpen ? filterText.trim().toLocaleLowerCase() : "";
+  const evalCache = new Map<string, string | number>();
+  const evalCell = (id: string) => calculate(id, data, undefined, evalCache);
   const visibleRows = Array.from({ length: rows }, (_, index) => index + 1).filter(row =>
-    row === 1 || !query || String(calculate(filterColumn + row, data)).toLocaleLowerCase().includes(query)
+    row === 1 || !query || String(evalCell(filterColumn + row)).toLocaleLowerCase().includes(query)
   );
   function adjacentRow(row: number, delta: number) {
     const index = Math.max(0, visibleRows.indexOf(row));
@@ -147,8 +152,10 @@ export default function SheetEditor({
     e.preventDefault();
     const parts = selected.match(/([A-Z]+)(\d+)/)!;
     const startR = Number(parts[2]),
-      startC = colIndex(parts[1]);
+      startC = colIndex(parts[1]),
+      startVisible = visibleRows.indexOf(startR);
     doc.transact(() => {
+      let lastRow = rows, lastColumn = cols;
       text
         .replace(/\r/g, "")
         .replace(/\n$/, "")
@@ -159,42 +166,35 @@ export default function SheetEditor({
             .split("\t")
             .slice(0, 100)
             .forEach((v, c) => {
-              const targetRow = query ? visibleRows[visibleRows.indexOf(startR) + r] : startR + r;
+              const targetRow = query ? visibleRows[startVisible + r] : startR + r;
               if (targetRow && targetRow <= 1000 && startC + c < 100) {
                 cells.set(colName(startC + c) + targetRow, v);
-                meta.set("rows", Math.max(meta.get("rows") || 40, targetRow));
-                meta.set(
-                  "columns",
-                  Math.max(meta.get("columns") || 12, startC + c + 1),
-                );
+                lastRow = Math.max(lastRow, targetRow);
+                lastColumn = Math.max(lastColumn, startC + c + 1);
               }
             }),
         );
+      if (lastRow > rows) meta.set("rows", lastRow);
+      if (lastColumn > cols) meta.set("columns", lastColumn);
     });
     setEditing(null);
   }
   function sort(desc = false) {
     const col = selected.match(/[A-Z]+/)![0];
+    const columns = Array.from({ length: cols }, (_, i) => colName(i));
     const indices = Array.from({ length: rows - 1 }, (_, i) => i + 2).filter(
-      (r) =>
-        Array.from({ length: cols }, (_, c) => data[colName(c) + r]).some(
-          Boolean,
-        ),
+      (r) => columns.some((column) => Boolean(data[column + r])),
     );
-    const sorted = [...indices].sort(
-      (a, b) =>
-        String(calculate(col + a, data)).localeCompare(
-          String(calculate(col + b, data)),
-          "zh-CN",
-          { numeric: true },
-        ) * (desc ? -1 : 1),
-    );
+    const direction = desc ? -1 : 1;
+    const sorted = indices
+      .map((row) => ({ row, value: String(evalCell(col + row)) }))
+      .sort((a, b) => direction * sortText.compare(a.value, b.value));
     const beforeStyles = styles.toJSON();
     doc.transact(() =>
       indices.forEach((r, i) => {
-        for (let c = 0; c < cols; c++) {
-          const key = colName(c) + r,
-            source = colName(c) + sorted[i];
+        for (const column of columns) {
+          const key = column + r,
+            source = column + sorted[i].row;
           cells.set(key, data[source] || "");
           if (beforeStyles[source]) styles.set(key, beforeStyles[source]);
           else styles.delete(key);
@@ -269,7 +269,7 @@ export default function SheetEditor({
         </button>
         <button disabled={!editable} aria-label="单元格斜体" aria-pressed={!!styles.get(selected)?.italic}
           onClick={() => style({ italic: !styles.get(selected)?.italic })}><Italic size={16} /></button>
-        <FontColor value={styles.get(selected)?.color} fallback="#294b3a" disabled={!editable}
+        <FontColor value={styles.get(selected)?.color} fallback="#0f172a" disabled={!editable}
           onChange={(color) => style({ color: color || "" })} />
         <label className="cell-color" title="填充颜色">
           填充
@@ -367,7 +367,7 @@ export default function SheetEditor({
                   <th>{r}</th>
                   {Array.from({ length: cols }, (_, c) => {
                     const id = colName(c) + r;
-                    const value = showFormulas && data[id]?.startsWith("=") ? data[id] : calculate(id, data);
+                    const value = showFormulas && data[id]?.startsWith("=") ? data[id] : evalCell(id);
                     return (
                       <td
                         key={id}

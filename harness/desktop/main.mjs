@@ -1,8 +1,10 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, safeStorage, screen, session, shell } from 'electron';
+import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, protocol, safeStorage, screen, session, shell, webContents } from 'electron';
+import { existsSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
 import { readFile, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { useDesktopSessionStorage } from '../team-session-store.mjs';
+import { closeAllTeamSessions } from '../team-service.mjs';
 import { loadTeamOrigin, serverInfo } from '../team-origin.mjs';
 import { installContextMenu } from './context-menu.mjs';
 import { handleRequest } from '../service.mjs';
@@ -10,14 +12,37 @@ import { handleRequest } from '../service.mjs';
 const origin = 'harness://workbench';
 const appUrl = origin + '/';
 const auxiliaryUrl = origin + '/office-window.html';
-const title = 'Togedoc Harness Community';
+const original = app.isPackaged && app.getName() === 'Togedoc Harness';
+const title = original ? 'Togedoc Harness' : 'Togedoc Harness Community';
+const scheme = original ? 'togedoc' : 'togedoc-community';
 const auxiliary = new Map();
+const winReservedName = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+function safeExportName(raw) {
+  let clean = String(raw || '文档').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '').trim();
+  if (!clean || clean === '.' || clean === '..' || winReservedName.test(clean)) clean = '_' + (clean || '文档');
+  return clean.slice(0, 180);
+}
 app.setName(title);
-if (process.platform === 'win32') app.setAppUserModelId('org.togedoc.community.harness');
+if (process.platform === 'win32') app.setAppUserModelId(original ? 'com.togedoc.harness' : 'org.togedoc.community.harness');
 protocol.registerSchemesAsPrivileged([{
   scheme: 'harness',
   privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
 }]);
+
+// A rejected unload stays rejected until the editor explicitly retries it.
+// Keep application quit (Cmd+Q) separate from closing a single window.
+const blockedClose = new WeakMap();
+let quitting = false;
+app.on('before-quit', () => { quitting = true; });
+ipcMain.on('document:close-answer', (event, confirmed) => {
+  const owner = senderWindow(event);
+  if (!owner || !blockedClose.has(owner)) return;
+  const quit = blockedClose.get(owner);
+  blockedClose.delete(owner);
+  if (confirmed !== true) return;
+  if (quit) app.quit();
+  else owner.close();
+});
 
 function createWindow() {
   const window = new BrowserWindow({
@@ -26,7 +51,7 @@ function createWindow() {
     height: 810,
     minWidth: 540,
     minHeight: 460,
-    backgroundColor: '#fafbf8',
+    backgroundColor: '#f6f8fb',
     show: false,
     webPreferences: {
       nodeIntegration: false, contextIsolation: true, sandbox: true,
@@ -36,17 +61,26 @@ function createWindow() {
   installContextMenu(window);
   window.webContents.setWindowOpenHandler(({url}) => {
     const site = serverInfo().origin;
-    const link = new URL(url);
+    let link;
+    try { link = new URL(url); } catch { return { action:'deny' }; }
     if (site && link.origin === site && !link.username && !link.password && link.pathname === '/api/auth/github/start')
       void shell.openExternal(link.href).catch(() => {});
     return { action: 'deny' };
   });
   window.webContents.on('will-navigate', event => {
     event.preventDefault();
-    const link = new URL(event.url);
-    if (link.protocol === 'https:' || link.protocol === 'http:') {
-      void shell.openExternal(link.href).catch(() => {});
-    }
+    try {
+      const link = new URL(event.url);
+      if (link.protocol === 'https:' || link.protocol === 'http:') {
+        void shell.openExternal(link.href).catch(() => {});
+      }
+    } catch { /* ignore malformed URL */ }
+  });
+  window.webContents.on('will-prevent-unload', () => {
+    // Never override the renderer's guard. A retry runs beforeunload again.
+    blockedClose.set(window, quitting || blockedClose.get(window) || false);
+    quitting = false;
+    window.webContents.send('document:close-blocked');
   });
   window.once('ready-to-show', () => window.show());
   void window.loadURL(appUrl);
@@ -71,7 +105,7 @@ function registerAuxiliary() {
       title: String(options.name ?? '文档').slice(0, 140),
       ...(selected ? { ...selected.bounds, frame: false } : { width: 890, height: 720, minWidth: 480, minHeight: 380 }),
       show: false,
-      backgroundColor: selected ? '#17231b' : '#eef1eb',
+      backgroundColor: selected ? '#0f172a' : '#f6f8fb',
       webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true,
         preload: fileURLToPath(new URL('./preload.cjs', import.meta.url)) },
     });
@@ -82,15 +116,26 @@ function registerAuxiliary() {
     child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     child.webContents.on('will-navigate', event => event.preventDefault());
     child.once('ready-to-show', () => {
-      if (selected) child.setFullScreen(true);
-      child.show();
+      if (selected) {
+        child.setBounds(selected.bounds);
+        child.show();
+        child.setFullScreen(true);
+      } else {
+        child.show();
+      }
       if (selected && !owner.isDestroyed()) owner.focus();
     });
+    const onOwnerClosed = () => {
+      if (!child.isDestroyed()) child.close();
+    };
+    owner.once('closed', onOwnerClosed);
     child.once('closed', () => {
       auxiliary.delete(id);
-      if (!owner.isDestroyed()) owner.webContents.send('aux:message', { id, action: 'closed' });
+      if (!owner.isDestroyed()) {
+        owner.removeListener('closed', onOwnerClosed);
+        owner.webContents.send('aux:message', { id, action: 'closed' });
+      }
     });
-    owner.once('closed', () => { if (record.kind === 'slide' && !child.isDestroyed()) child.close(); });
     void child.loadURL(auxiliaryUrl);
     return id;
   });
@@ -101,7 +146,11 @@ function registerAuxiliary() {
   });
   ipcMain.on('aux:update', (event, id, state) => {
     const record = auxiliary.get(id);
-    if (!record || senderWindow(event) !== record.owner || !state) return;
+    if (!record || senderWindow(event) !== record.owner || !state || record.child.isDestroyed()) return;
+    if (typeof state.ratio === 'number' && state.content === undefined) {
+      record.child.webContents.send('aux:message', { state: { ratio: state.ratio } });
+      return;
+    }
     record.state = state;
     record.child.webContents.send('aux:message', { state });
   });
@@ -186,26 +235,33 @@ async function saveOfficeFile(event, name, bytes, folder) {
   const extension = typeof name === 'string' ? extname(name).slice(1) : '';
   if (!window || typeof name !== 'string' || !name || name === '.' || name === '..' || name !== basename(name) || /[\\\x00-\x1f]/.test(name) ||
       !(bytes instanceof ArrayBuffer) || bytes.byteLength > 100 * 1024 * 1024) return { error: '文件数据或格式无效。' };
-  const defaultPath = typeof folder === 'string' && isAbsolute(folder) ? join(folder, name) : name;
+  const safeName = safeExportName(name);
+  const defaultPath = typeof folder === 'string' && isAbsolute(folder) ? join(folder, safeName) : safeName;
   const result = await dialog.showSaveDialog(window, { title: '导出文档', defaultPath,
     filters: /^[a-zA-Z0-9]{1,12}$/.test(extension) ? [{ name: extension.toUpperCase(), extensions: [extension] }] : [] });
   if (result.canceled || !result.filePath) return { saved: false };
   let temporary;
   try {
     temporary = await mkdtemp(join(dirname(result.filePath), '.togedoc-export-'));
-    const output = join(temporary, name);
+    const output = join(temporary, 'export.tmp');
     await writeFile(output, Buffer.from(bytes));
     await rename(output, result.filePath);
     return { saved: true };
-  } catch {
-    return { error: '无法写入所选位置，请检查文件夹权限。' };
+  } catch (err) {
+    if (err?.code === 'EBUSY' || err?.code === 'EPERM') {
+      return { error: '目标文件可能正被其他程序占用或为只读，请关闭占用程序后重试。' };
+    }
+    if (err?.code === 'ENOSPC') {
+      return { error: '目标磁盘空间不足，请清理磁盘或更换保存位置。' };
+    }
+    return { error: '无法写入所选位置，请检查文件夹权限或文件名。' };
   } finally {
     if (temporary) await rm(temporary, { recursive: true, force: true }).catch(() => {});
   }
 }
 
 function receiveLaunch(raw) {
-  if (typeof raw !== 'string' || !raw.startsWith('togedoc-community://open/')) return;
+  if (typeof raw !== 'string' || !raw.startsWith(scheme + '://open/')) return;
   let link;
   try { link = new URL(raw); } catch { return; }
   const id = link.pathname.slice(1);
@@ -228,27 +284,43 @@ function receiveLaunch(raw) {
     });
   }).catch(() => {});
 }
-app.on('open-url',(event,url)=>{event.preventDefault();receiveLaunch(url);});
+app.on('open-url', (event, url) => { event.preventDefault(); receiveLaunch(url); });
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});
+app.on('will-quit', () => {
+  closeAllTeamSessions();
+});
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', (_event, argv) => {
     argv.forEach(receiveLaunch);
-    const window = BrowserWindow.getAllWindows()[0];
+    const windows = BrowserWindow.getAllWindows().filter(win => !win.isDestroyed());
+    const window = windows.find(win => win.webContents.getURL().startsWith(appUrl)) || windows[0];
     if (!window) return;
     if (window.isMinimized()) window.restore();
     window.focus();
   });
   app.whenReady().then(() => {
-    if (app.isPackaged) app.setAsDefaultProtocolClient('togedoc-community');
+    const installed = process.platform !== 'win32' || existsSync(join(dirname(process.execPath), 'Uninstall.exe'));
+    if (app.isPackaged && installed && process.platform !== 'linux' && !app.commandLine.hasSwitch('user-data-dir')) app.setAsDefaultProtocolClient(scheme);
     void loadTeamOrigin(app.getPath('userData')).catch(() => {});
     process.argv.forEach(receiveLaunch);
-    useDesktopSessionStorage(app.getPath('userData'), safeStorage);
+    // Without an OS keyring, keep logins in memory only.
+    const canStore = () => safeStorage.isEncryptionAvailable() &&
+      (process.platform !== 'linux' || !['basic_text', 'unknown'].includes(safeStorage.getSelectedStorageBackend()));
+    useDesktopSessionStorage(app.getPath('userData'), safeStorage, canStore);
     const keyFile = join(app.getPath('userData'), 'model-key.enc');
     ipcMain.handle('model-key:read', async (event, origin) => {
       if (!senderWindow(event)) throw new Error('窗口无权读取密钥');
+      if (!canStore()) return '';
       try {
-        const record = JSON.parse(safeStorage.decryptString(await readFile(keyFile)));
+        const encrypted = await readFile(keyFile);
+        const decrypted = typeof safeStorage.decryptStringAsync === 'function'
+          ? (await safeStorage.decryptStringAsync(encrypted)).result
+          : safeStorage.decryptString(encrypted);
+        const record = JSON.parse(decrypted);
         return record.origin === origin ? record.key : '';
       } catch (error) {
         if (error.code === 'ENOENT') return '';
@@ -258,9 +330,15 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('model-key:save', async (event, origin, key) => {
       if (!senderWindow(event) || typeof key !== 'string' || key.length > 4096) throw new Error('密钥参数无效');
       if (!key) return rm(keyFile, { force: true });
-      if (!/^https?:$/.test(new URL(origin).protocol) || new URL(origin).origin !== origin) throw new Error('服务地址无效');
+      if (!canStore()) throw new Error('系统安全存储不可用，请解锁密钥环后重试。');
+      let parsed;
+      try { parsed = new URL(origin); } catch { throw new Error('服务地址无效'); }
+      if (!/^https?:$/.test(parsed.protocol) || parsed.origin !== origin) throw new Error('服务地址无效');
       if (!safeStorage.isEncryptionAvailable()) throw new Error('本机安全存储不可用');
-      const data = safeStorage.encryptString(JSON.stringify({ origin, key }));
+      const payload = JSON.stringify({ origin, key });
+      const data = typeof safeStorage.encryptStringAsync === 'function'
+        ? await safeStorage.encryptStringAsync(payload)
+        : safeStorage.encryptString(payload);
       const dir = await mkdtemp(join(app.getPath('userData'), 'model-key-'));
       try {
         const temp = join(dir, 'key');
@@ -288,7 +366,27 @@ if (!app.requestSingleInstanceLock()) {
       allowsWorkbenchPermission(contents, permission, details));
     session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) =>
       callback(allowsWorkbenchPermission(contents, permission, details)));
-    session.defaultSession.setDisplayMediaRequestHandler((_request, callback) => callback(null), { useSystemPicker: true });
+    const supportsNativeSystemPicker = process.platform === 'darwin' && Number((process.getSystemVersion?.() || '0').split('.')[0]) >= 15;
+    if (supportsNativeSystemPicker) {
+      session.defaultSession.setDisplayMediaRequestHandler((_request, callback) => callback(null), { useSystemPicker: true });
+    } else {
+      session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
+        try {
+          const frame = request.frame;
+          const contents = frame && webContents.fromFrame(frame);
+          if (!contents || frame !== contents.mainFrame || frame.url !== appUrl) return callback(null);
+          const owner = BrowserWindow.fromWebContents(contents);
+          if (!owner || owner.isDestroyed()) return callback(null);
+          const displayId = String(screen.getDisplayMatching(owner.getBounds()).id);
+          const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
+          if (!sources.length || owner.isDestroyed()) return callback(null);
+          const picked = sources.find(item => String(item.display_id) === displayId) || sources[0];
+          callback({ video: picked, ...(process.platform === 'win32' && request.audioRequested ? { audio: 'loopback' } : {}) });
+        } catch {
+          callback(null);
+        }
+      });
+    }
     // Chromium omits Origin on POSTs to this private application scheme.
     protocol.handle('harness', request => handleRequest(request, origin, { allowMissingOrigin: true }));
     installMenu();

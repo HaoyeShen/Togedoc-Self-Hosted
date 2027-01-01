@@ -89,8 +89,8 @@ export async function writeSmartArt(zip, item, shape, key, rels, addRelation, ov
     '<dgm:styleLbl name="node"><dgm:style><a:lnRef idx="1"><a:schemeClr val="accent1"/></a:lnRef>' +
     '<a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef><a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef>' +
     '<a:fontRef idx="minor"><a:schemeClr val="tx1"/></a:fontRef></dgm:style></dgm:styleLbl></dgm:styleDef>';
-  const fill = validColor(item.fill, '#93b59a').slice(1);
-  const line = validColor(item.line, '#527158').slice(1);
+  const fill = validColor(item.fill, '#95baff').slice(1);
+  const line = validColor(item.line, '#355fa9').slice(1);
   const color = '<dgm:colorsDef ' + namespaces + ' uniqueId="' + colorId + '">' + category('accent1') +
     '<dgm:styleLbl name="node"><dgm:fillClrLst meth="repeat"><a:srgbClr val="' + fill +
     '"/></dgm:fillClrLst><dgm:linClrLst meth="repeat"><a:srgbClr val="' + line +

@@ -1,4 +1,5 @@
 import { OfficeTools } from "../editors/OfficeTools";
+import { LanguageSwitcher } from "../i18n";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useBlocker, useNavigate } from "react-router-dom";
 import {
@@ -8,10 +9,13 @@ import {
   Download,
   RefreshCw,
   Save,
+  FileCode2,
+  Printer,
 } from "lucide-react";
 import * as Y from "yjs";
 import { editors } from "../editors/components";
 import { FileIcon, Modal } from "../components/UI";
+import { rememberRecent } from "../api";
 import {
   cached,
   changeFile,
@@ -49,17 +53,37 @@ export default function PersonalEditor({
   const auto = useRef(automatic),
     pending = useRef<Uint8Array[]>([]),
     queue = useRef(Promise.resolve()),
+    debounceTimer = useRef<number | null>(null),
+    sourceToken = useRef("pe-" + Math.random().toString(36).slice(2)),
     active = useRef(true);
   const blocker = useBlocker(dirty || writing);
   const [storageError, setStorageError] = useState("");
+  const [quotaFull, setQuotaFull] = useState(false);
+  const [renameHint, setRenameHint] = useState("");
+  const renameTimer = useRef<number | null>(null);
+  function showRenameFeedback() {
+    setRenameHint("名称已更新");
+    if (renameTimer.current) window.clearTimeout(renameTimer.current);
+    renameTimer.current = window.setTimeout(() => setRenameHint(""), 2200);
+  }
+  function clearDebounce() {
+    if (debounceTimer.current !== null) {
+      window.clearTimeout(debounceTimer.current);
+      debounceTimer.current = null;
+    }
+  }
   function flush() {
+    clearDebounce();
     const next = queue.current.then(async () => {
       if (!pending.current.length) return;
       const batch = pending.current.splice(0);
       if (active.current) setWriting(true);
       try {
-        await persist(owner, id, Y.mergeUpdates(batch));
-        if (active.current) setStorageError("");
+        const updated = await persist(owner, id, Y.mergeUpdates(batch), sourceToken.current);
+        if (active.current) {
+          setStorageError("");
+          if (updated) setFile(updated);
+        }
       } catch (e) {
         pending.current.unshift(...batch);
         if (active.current) setStorageError((e as Error).message);
@@ -74,6 +98,13 @@ export default function PersonalEditor({
     queue.current = next.catch(() => {});
     return next;
   }
+  function scheduleFlush() {
+    clearDebounce();
+    debounceTimer.current = window.setTimeout(() => {
+      debounceTimer.current = null;
+      void flush().catch(() => {});
+    }, 600);
+  }
   useEffect(() => {
     active.current = true;
     let stopped = false;
@@ -83,7 +114,7 @@ export default function PersonalEditor({
       if (origin === "disk") return;
       pending.current.push(update);
       setDirty(true);
-      if (auto.current) void flush().catch(() => {});
+      if (auto.current) scheduleFlush();
     }
     function apply(r: Awaited<ReturnType<typeof cached>>) {
       if (stopped) return;
@@ -97,6 +128,12 @@ export default function PersonalEditor({
         r.file.mode === "cloud" ||
         localStorage.getItem("autosave/" + owner + "/" + id) === "true";
     }
+    const onHidden = () => {
+      if (document.hidden && auto.current && pending.current.length) {
+        void flush().catch(() => {});
+      }
+    };
+    document.addEventListener("visibilitychange", onHidden);
     (async () => {
       const old = await cached(owner, id),
         r = old || (await readFile(owner, id));
@@ -105,13 +142,7 @@ export default function PersonalEditor({
       setName(r.file.name);
       setDoc(d);
       d.on("update", changed);
-      const recent = JSON.parse(
-        localStorage.getItem("togedoc-recent") || "[]",
-      ) as string[];
-      localStorage.setItem(
-        "togedoc-recent",
-        JSON.stringify([id, ...recent.filter((x) => x !== id)].slice(0, 100)),
-      );
+      rememberRecent(id);
       unwatch = observe(
         owner,
         id,
@@ -119,15 +150,24 @@ export default function PersonalEditor({
           void cached(owner, id)
             .then(apply)
             .catch((e) => notify(e.message, true)),
+        sourceToken.current,
       );
       if (old && r.file.mode === "cloud")
-        void syncFile(owner, id).catch(
-          (e) => !stopped && notify(e.message, true),
-        );
+        void syncFile(owner, id).catch((e) => {
+          if (stopped) return;
+          const err = e as Error & { status?: number; code?: string };
+          if (err.status === 507 || err.code === "cloud_storage_full") {
+            setQuotaFull(true);
+          }
+          notify(err.message, true);
+        });
     })().catch((e) => !stopped && setError(e.message));
     return () => {
       stopped = true;
       active.current = false;
+      document.removeEventListener("visibilitychange", onHidden);
+      if (auto.current && pending.current.length) void flush().catch(() => {});
+      else clearDebounce();
       unwatch();
       d.off("update", changed);
       d.destroy();
@@ -163,13 +203,17 @@ export default function PersonalEditor({
       await flush();
       if (file?.mode === "local") {
         await uploadCopy(owner, id);
+        setQuotaFull(false);
         notify("云端副本已上传，本地文档继续独立保存");
       } else {
         await syncFile(owner, id);
+        setQuotaFull(false);
         notify("本地和云端已同步");
       }
     } catch (e) {
-      notify((e as Error).message, true);
+      const err = e as Error & { status?: number; code?: string };
+      if (err.status === 507 || err.code === "cloud_storage_full") setQuotaFull(true);
+      notify(err.message, true);
     } finally {
       setBusy(false);
     }
@@ -208,35 +252,49 @@ export default function PersonalEditor({
               if (e.key === "Enter") e.currentTarget.blur();
             }}
             onBlur={async () => {
-              if (!name.trim()) {
+              const trimmed = name.trim();
+              if (!trimmed) {
                 setName(file.name);
                 return;
               }
-              if (name.trim() !== file.name)
+              if (trimmed !== file.name)
                 try {
-                  await changeFile(owner, id, { name: name.trim() });
+                  await changeFile(owner, id, { name: trimmed });
+                  setName(trimmed);
+                  showRenameFeedback();
                 } catch (e) {
+                  setName(file.name);
                   notify((e as Error).message, true);
                 }
             }}
           />
-          <span className="connection-status">
-            <HardDrive size={13} />
-            {labels[file.mode]} ·{" "}
-            {storageError ||
-              (writing
-                ? "正在写入"
-                : dirty
-                  ? "修改待保存"
-                  : file.mode === "local"
-                    ? "已保存在此浏览器"
-                    : file.dirty
-                      ? "本机已保存，等待同步"
-                      : "已同步 " +
-                        new Date(file.syncedAt!).toLocaleTimeString("zh-CN"))}
-          </span>
+          <div className="editor-status-row">
+            <span className="connection-status">
+              <HardDrive size={13} />
+              {labels[file.mode]} ·{" "}
+              {storageError ||
+                (writing
+                  ? "正在写入"
+                  : dirty
+                    ? "修改待保存"
+                    : file.mode === "local"
+                      ? "已保存在此浏览器"
+                      : file.dirty
+                        ? "本机已保存，等待同步"
+                        : file.syncedAt
+                          ? "已同步 " +
+                            new Date(file.syncedAt).toLocaleTimeString("zh-CN")
+                          : "已同步")}
+            </span>
+            {renameHint && (
+              <span className="status-feedback" role="status">
+                {renameHint}
+              </span>
+            )}
+          </div>
         </div>
         <div className="personal-tools">
+          <LanguageSwitcher compact />
           {file.mode === "local" && (
             <label>
               <input
@@ -268,6 +326,41 @@ export default function PersonalEditor({
             保存到本机
           </button>
           <button className="secondary compact" onClick={()=>import("../export/download").then(m=>m.downloadDocument(doc,file)).catch(e=>notify(e.message,true))}><Download size={16}/>下载文件</button>
+          {file.type === "word" && (
+            <>
+              <button
+                type="button"
+                className="secondary compact"
+                aria-label="导出 Markdown (.md)"
+                title="导出 Markdown (.md)"
+                onClick={async () => {
+                  try {
+                    const [{ readModel }, { downloadMarkdown }] = await Promise.all([
+                      import("../desktop-office/renderer/team-model.mjs"),
+                      import("../export/markdown"),
+                    ]);
+                    downloadMarkdown(readModel(doc, "word"), file.name);
+                    notify("已导出 Markdown 文件");
+                  } catch (e) {
+                    notify((e as Error).message, true);
+                  }
+                }}
+              >
+                <FileCode2 size={15} />
+                导出 MD
+              </button>
+              <button
+                type="button"
+                className="secondary compact"
+                aria-label="打印 / 导出 PDF"
+                title="打印 / 导出 PDF"
+                onClick={() => window.print()}
+              >
+                <Printer size={15} />
+                打印/PDF
+              </button>
+            </>
+          )}
           <button className="primary compact" disabled={busy} onClick={connect}>
             {file.mode === "local" ? (
               <CloudUpload size={16} />
@@ -282,6 +375,17 @@ export default function PersonalEditor({
           </button>
         </div>
       </header>
+      {quotaFull && (
+        <div className="reconnect-banner quota-banner" role="alert">
+          <span>云存储空间已满，无法继续同步到云端。你可以先清理回收站释放空间。</span>
+          <button type="button" onClick={() => navigate("/?view=trash")}>
+            前往回收站清理
+          </button>
+          <button type="button" onClick={() => setQuotaFull(false)}>
+            知道了
+          </button>
+        </div>
+      )}
       <div className="editor-body">
         <div className="editor-main">
           <Suspense fallback={null}>
@@ -297,7 +401,15 @@ export default function PersonalEditor({
             <button className="secondary" onClick={() => blocker.reset()}>
               继续编辑
             </button>
-            <button className="secondary" onClick={() => blocker.proceed()}>
+            <button
+              className="secondary"
+              disabled={writing}
+              onClick={() => {
+                clearDebounce();
+                pending.current.length = 0;
+                blocker.proceed();
+              }}
+            >
               放弃并离开
             </button>
             <button

@@ -1,0 +1,34 @@
+[Unit]
+Description=Togedoc self-hosted organization server
+After=network.target
+StartLimitIntervalSec=100
+StartLimitBurst=6
+
+[Service]
+Type=simple
+User=togedoc
+Group=togedoc
+WorkingDirectory=/opt/togedoc-server/current
+Environment=TOGEDOC_CONFIG=/etc/togedoc/config.toml
+Environment=DATA_DIR=/var/lib/togedoc
+ExecStart=/opt/togedoc-server/current/togedoc start
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=60s
+UMask=0077
+StateDirectory=togedoc
+StateDirectoryMode=0700
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ReadWritePaths=/var/lib/togedoc
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

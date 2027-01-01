@@ -20,8 +20,31 @@ export async function api<T = any>(
     throw new Error(`网站入口暂时无法连接到 Togedoc（HTTP ${res.status}），请稍后重试`);
   }
   const json = await res.json();
-  if (!res.ok) throw new Error(json.error || "请求失败");
+  if (!res.ok) {
+    // An expired or revoked session anywhere in the app sends the user back to sign-in.
+    if (res.status === 401 && !path.startsWith("/auth/")) window.dispatchEvent(new Event("togedoc-unauthorized"));
+    throw Object.assign(new Error(json.error || "请求失败"), { status: res.status, code: json.code });
+  }
   return json;
+}
+/** The recent-files list lives in localStorage; tolerate missing or corrupted values. */
+export function readRecent(): string[] {
+  try {
+    const value = JSON.parse(localStorage.getItem("togedoc-recent") || "[]");
+    return Array.isArray(value) ? value.filter((x) => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+export function rememberRecent(id: string) {
+  try {
+    localStorage.setItem("togedoc-recent", JSON.stringify([id, ...readRecent().filter((x) => x !== id)].slice(0, 100)));
+  } catch { /* Storage may be full or disabled. */ }
+}
+export function formatSize(bytes: number) {
+  if (bytes >= 1048576) return (bytes / 1048576).toFixed(1).replace(/\.0$/, "") + " MB";
+  if (bytes >= 1024) return Math.round(bytes / 1024) + " KB";
+  return bytes + " B";
 }
 export const post = <T = any>(path: string, data?: any) =>
   api<T>(path, { method: "POST", body: JSON.stringify(data || {}) });

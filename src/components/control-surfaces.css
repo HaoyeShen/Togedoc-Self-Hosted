@@ -2,7 +2,7 @@
   position: fixed; inset: auto; z-index: 2147483647; margin: 0;
   width: max-content; max-width: min(28em, calc(100vw - 16px));
   box-sizing: border-box; padding: 6px 10px; border: 0; border-radius: 7px;
-  background: var(--palette-ink, #212824); color: var(--palette-surface, white);
+  background: var(--palette-ink, #1c263a); color: var(--palette-surface, white);
   font: 500 13px/1.45 system-ui, sans-serif; text-align: start; overflow-wrap: anywhere;
   box-shadow: 0 2px 8px #0002; pointer-events: none;
 }
@@ -23,11 +23,11 @@
 .theme-choice .theme-swatch {
   display: block; width: 29px; height: 22px; box-sizing: border-box; border: 1px solid #0003;
   border-radius: 6px; pointer-events: none; forced-color-adjust: none;
-  background: linear-gradient(115deg,#256846 50%,#e2ecdf 50%);
+  background: linear-gradient(115deg,#2563eb 50%,#f6f8fb 50%);
 }
 .theme-choice .theme-swatch.blue {background: linear-gradient(115deg,#0e61f2 50%,#f3f7ff 50%);}
 .theme-choice .theme-swatch.dark {background: linear-gradient(115deg,#202a3c 50%,#91aeeb 50%);}
-.theme-choice .theme-swatch.custom {background: conic-gradient(from 45deg,#807cd8,#d185a6,#eac167,#66b49c,#628bd8,#807cd8);}
+.theme-choice .theme-swatch.custom {background: conic-gradient(from 45deg,#807cd8,#d185a6,#eac167,#7eb1f3,#628bd8,#807cd8);}
 [data-theme] .theme-choice:is(:hover,:has(:checked)) {background: var(--palette-selected);}
 [data-theme] .theme-choice:has(:checked) {border-color: var(--palette-link);}
 .theme-choice:has(:checked)::after {

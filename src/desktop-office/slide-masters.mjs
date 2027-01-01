@@ -8,7 +8,7 @@ export function pageMaster(value, type) {
   return {
     header: text(value?.header), footer: text(value?.footer), date: text(value?.date),
     pageNumbers: value?.pageNumbers !== false, background: validColor(value?.background, '#ffffff'),
-    ink: validColor(value?.ink, '#34483a'), fontSize: clamp(Number(value?.fontSize) || 13, 8, 34),
+    ink: validColor(value?.ink, '#334155'), fontSize: clamp(Number(value?.fontSize) || 13, 8, 34),
     ...(type === 'notes' ? { slideSize: clamp(Number(value?.slideSize) || 70, 35, 90) } :
       { count: Object.hasOwn(handoutLayouts, value?.count) ? Number(value.count) : 6 }),
   };

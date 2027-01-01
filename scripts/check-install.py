@@ -20,6 +20,7 @@ def check(folder, runner):
         env = dict(os.environ, PORT=port, APP_ORIGIN=address, HOST='127.0.0.1',
                    DATA_DIR=str(Path(private)/'store'), TOGEDOC_OWNER_DIR=str(Path(private)/'admin'),
                    REGISTRATION_MODE='local', INITIAL_REGISTRATION='invite', REGISTRATION_EMAIL_VERIFY='false')
+        env.pop('TOGEDOC_CONFIG', None)
         request = build_opener(ProxyHandler({}))
         exe = 'python/python.exe' if os.name == 'nt' else 'python/bin/python3'
         command = runner + [str(folder / exe), '-I', '-B', str(folder / 'launcher.py')]
@@ -61,6 +62,10 @@ def check(folder, runner):
         first = start()
         try:
             cli('health')
+            assert address + '/admin/' in cli('doctor')
+            assert b'/assets/' in get('/admin/')
+            assert len(cli('console').splitlines()[-1]) == 32
+            cli('console', '--revoke-all')
             invitation = cli('invite')
             assert len(invitation) > 8
             public = owner('public')

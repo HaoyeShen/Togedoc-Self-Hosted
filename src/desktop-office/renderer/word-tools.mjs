@@ -97,7 +97,7 @@ function numberInput(label, value, min, max) {
 export function wordLayoutTools(host, editor, settings, applySettings, insertBlock, toast) {
   const decorations = iconAction('palette', '页面边框、背景与水印', () => {
     const old = settings();
-    const border = field('input', '页面边框颜色'); border.type = 'color'; border.value = validColor(old.border, '#a5b6a4');
+    const border = field('input', '页面边框颜色'); border.type = 'color'; border.value = validColor(old.border, '#a6b5c8');
     const background = field('input', '页面背景颜色'); background.type = 'color'; background.value = validColor(old.background, '#ffffff');
     const frame = field('input', '显示页面边框'); frame.type = 'checkbox'; frame.checked = Boolean(old.border);
     const colored = field('input', '使用页面背景色'); colored.type = 'checkbox'; colored.checked = Boolean(old.background);

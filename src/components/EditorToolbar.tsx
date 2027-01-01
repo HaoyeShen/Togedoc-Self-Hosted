@@ -5,7 +5,15 @@ export default function EditorToolbar({ children, className = "" }: { children: 
   const [expanded, setExpanded] = useState(false);
   const id = useId();
   return <div className="toolbar-shell" data-expanded={expanded}>
-    <div className={`editor-toolbar ${className}`} id={id}>{children}</div>
+    <div
+      className={`editor-toolbar ${className}`}
+      id={id}
+      onMouseDown={(e) => {
+        if ((e.target as HTMLElement).closest("button")) e.preventDefault();
+      }}
+    >
+      {children}
+    </div>
     <button type="button" className="toolbar-toggle" aria-expanded={expanded} aria-controls={id}
       aria-label={expanded ? "收起全部工具" : "展开全部工具"}
       onMouseDown={e => e.preventDefault()} onClick={() => setExpanded(!expanded)}>

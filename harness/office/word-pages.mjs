@@ -15,11 +15,11 @@ const margin = value => {
 };
 const text = value => typeof value === 'string' ? value.slice(0, 250) : '';
 export const wordThemes = {
-  default: { label: '默认', font: 'Microsoft YaHei', heading: '#304d3c', ink: '#2f3830' },
-  sage: { label: '鼠尾草', font: 'PingFang SC', heading: '#2f633e', ink: '#243c2c' },
-  blue: { label: '商务蓝', font: 'Microsoft YaHei', heading: '#204a82', ink: '#273d53' },
-  ink: { label: '墨色', font: 'SimSun', heading: '#26252c', ink: '#403b3f' },
-  paper: { label: '暖杏', font: 'SimSun', heading: '#874623', ink: '#573e29' },
+  default: { label: '默认', font: 'Microsoft YaHei', heading: '#0f172a', ink: '#1e293b' },
+  blue: { label: '商务蓝', font: 'Microsoft YaHei', heading: '#1d4ed8', ink: '#1e293b' },
+  ink: { label: '墨色', font: 'SimSun', heading: '#18181b', ink: '#334155' },
+  paper: { label: '暖杏', font: 'SimSun', heading: '#92400e', ink: '#573e29' },
+  sage: { label: '青黛', font: 'PingFang SC', heading: '#2454c5', ink: '#1e293b' },
 };
 export const wordNoteRules = { default: '短分隔线', full: '通栏分隔线', hidden: '隐藏分隔线' };
 

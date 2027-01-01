@@ -1,7 +1,8 @@
+import { dismissSurface, showCommands } from './studio-controls.mjs';
+
 // Keep focus in the editor. Blurring an inline cell would commit it before the command ran.
 const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
 const menuName = 'Togedoc 文字编辑';
-let current;
 function fieldAt(node) {
   if (!(node instanceof Element)) return null;
   const el = node.closest('input,textarea,[contenteditable],.ProseMirror,.cm-content');
@@ -9,21 +10,14 @@ function fieldAt(node) {
   if (el instanceof HTMLInputElement && !['text','password','email','tel','url','number','search'].includes(el.type)) return null;
   return el;
 }
-function close() { current?.panel.remove(); current = null; }
 function selected(field) {
   if (field.selectionStart != null) return field.value.slice(field.selectionStart,field.selectionEnd);
   return window.getSelection()?.toString() || '';
 }
 function open(field,x,y) {
-  close();
+  dismissSurface();
   field.focus({preventScroll:true});
-  const panel = document.createElement('div');
-  panel.className = 'togedoc-edit-menu';
-  panel.setAttribute('role','menu');
-  panel.setAttribute('aria-label',menuName);
-  const title = document.createElement('strong');
-  title.textContent = menuName;
-  panel.append(title);
+  let menu;
   const writable = !field.readOnly && field.getAttribute('contenteditable') !== 'false';
   const rich = field.matches('.ProseMirror');
   const controlled = rich || field.matches('.cm-content');
@@ -35,20 +29,22 @@ function open(field,x,y) {
       metaKey:mod==='⌘',ctrlKey:mod!=='⌘',shiftKey}));
   }
   function add(label,hint,enabled,run) {
-    const button=document.createElement('button');
-    button.type='button'; button.tabIndex=-1; button.disabled=!enabled;
-    button.setAttribute('role','menuitem'); button.setAttribute('aria-label',label);
-    const shortcut=document.createElement('kbd'); shortcut.textContent=hint;
-    button.append(label,shortcut); panel.append(button);
-    button.addEventListener('click',async () => {
-      if (!field.isConnected || document.activeElement!==field) {close();return;}
-      try { await run(); if(current?.panel===panel) close(); }
-      catch { title.textContent='请使用右侧快捷键'; }
-    });
-    if(enabled) actions.push(button);
+    const icon = ['undo','redo','cut','copy','paste','select','bold','italic'][actions.length];
+    const section = [1,1,2,2,2,3,4,4][actions.length];
+    actions.push({label,hint,icon,section,disabled:!enabled,run});
   }
-  function clipboard(op) {
+  async function clipboard(op) {
     if (window.harnessDesktop?.textClipboard) return window.harnessDesktop.textClipboard(op);
+    const text = selected(field);
+    if (text && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        if (op === 'cut') {
+          if (!exec('delete') && !exec('cut')) throw Error();
+        }
+        return;
+      } catch { /* Fall back to execCommand when clipboard permission is denied. */ }
+    }
     if (!exec(op)) throw Error();
   }
   add('撤销',mod+' Z',writable,()=>controlled && key('z') || exec('undo'));
@@ -59,7 +55,7 @@ function open(field,x,y) {
     if(window.harnessDesktop?.textClipboard) return window.harnessDesktop.textClipboard('paste');
     const selection=selected(field), start=field.selectionStart, old=field.value ?? field.textContent;
     const text=await navigator.clipboard.readText();
-    if(current?.panel!==panel || !field.isConnected || document.activeElement!==field ||
+    if(!menu.panel.isConnected || !field.isConnected || document.activeElement!==field ||
       selected(field)!==selection || field.selectionStart!==start || (field.value ?? field.textContent)!==old) return;
     if(!text) return;
     const data=new DataTransfer(); data.setData('text/plain',text);
@@ -75,13 +71,9 @@ function open(field,x,y) {
   });
   if(rich) for(const [label,k,cmd] of [['加粗','b','bold'],['斜体','i','italic']])
     add(label,mod+' '+k.toUpperCase(),writable,()=>key(k)||exec(cmd));
-  panel.addEventListener('pointerdown',e=>e.preventDefault());
-  panel.addEventListener('mousedown',e=>e.preventDefault());
-  panel.addEventListener('contextmenu',e=>e.preventDefault());
-  (field.closest('dialog[open]') || document.body).append(panel);
-  panel.style.left=Math.max(4,Math.min(x,innerWidth-panel.offsetWidth-4))+'px';
-  panel.style.top=Math.max(4,Math.min(y,innerHeight-panel.offsetHeight-4))+'px';
-  current={panel,actions,index:-1};
+  // Let cells add workbook actions without committing unfinished input.
+  field.dispatchEvent(new CustomEvent('togedoc:edit-actions',{bubbles:true,detail:{items:actions}}));
+  menu = showCommands(field,{x,y},actions,{name:menuName,text:true});
 }
 function show(e,field,x,y) {
   e.preventDefault(); e.stopPropagation();open(field,x,y);
@@ -96,18 +88,4 @@ document.addEventListener('keydown',e=>{
   if(field && (e.key==='ContextMenu' || (e.shiftKey && e.key==='F10'))) {
     const r=field.getBoundingClientRect();show(e,field,r.left+12,r.top+16);return;
   }
-  if(!current) return;
-  const {actions,index}=current;
-  if(!['Escape','ArrowDown','ArrowUp','Enter','Home','End'].includes(e.key)){close();return;}
-  e.preventDefault();e.stopPropagation();
-  if(e.key==='Escape')return close();
-  if(e.key==='Enter'){actions[Math.max(index,0)]?.click();return;}
-  const n=actions.length;
-  current.index=e.key==='Home'?0:e.key==='End'?n-1:e.key==='ArrowDown'?(index+1)%n:(index<=0?n-1:index-1);
-  actions.forEach((b,i)=>b.classList.toggle('highlight',i===current.index));
 },true);
-document.addEventListener('pointerdown',e=>{if(current && !current.panel.contains(e.target))close();},true);
-document.addEventListener('focusin',e=>{if(current && !current.panel.contains(e.target))close();},true);
-window.addEventListener('blur',close);
-window.addEventListener('resize',close);
-document.addEventListener('scroll',e=>{if(current&&!current.panel.contains(e.target))close();},true);

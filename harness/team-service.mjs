@@ -10,14 +10,15 @@ import { loadTeamOrigin, normalizeOrigin, selectOrigin, serverInfo } from './tea
 
 const challenges = new Map();
 const sessions = new Map();
-const limit = 16 * 1024 * 1024;
+const updateLimit = 16 * 1024 * 1024;
+const stateFrameLimit = 24 * 1024 * 1024 + 16;
 const key = () => randomBytes(32).toString('hex');
 const error = (status, message) => Object.assign(new Error(message), { status });
 function id(value) {
   if (!/^[a-zA-Z0-9_-]{1,100}$/.test(value || '')) throw error(400, '标识无效');
   return value;
 }
-function bytes(value, max = limit) {
+function bytes(value, max = updateLimit) {
   if (typeof value !== 'string' || value.length > 4 * Math.ceil(max / 3)) throw error(413, '同步数据过大');
   const data = Buffer.from(value, 'base64');
   if (data.length > max) throw error(413, '同步数据过大');
@@ -30,10 +31,10 @@ function pack(subtype, data) {
   enc.writeVarUint8Array(packet, data);
   return enc.toUint8Array(packet);
 }
-async function api(path, session, body) {
+async function api(path, session, body, method = body === undefined ? 'GET' : 'POST') {
   const { origin } = session;
   const response = await fetch(origin + path, {
-    method: body === undefined ? 'GET' : 'POST',
+    method,
     redirect: 'error',
     signal: AbortSignal.timeout(30000),
     headers: { Origin: origin, 'Content-Type': 'application/json', ...(session.cookie && { Cookie: session.cookie }) },
@@ -46,6 +47,29 @@ async function api(path, session, body) {
   return { data, response };
 }
 
+const cursorColors = ['#1f6feb','#d9384a','#1769bb','#9a34d2','#c96b10','#09579b','#c2257c','#4f46e5','#834a9e','#b45309'];
+function cursorColor(id) {
+  let hash = 0;
+  for (const ch of String(id)) hash = (hash * 31 + ch.charCodeAt(0)) | 0;
+  return cursorColors[Math.abs(hash) % cursorColors.length];
+}
+
+// Only relay positions into the shared word fragment. Neither text nor a
+// renderer-provided identity belongs in the presence channel.
+function cursorPosition(value) {
+  const uid = v => v && Number.isSafeInteger(v.client) && v.client >= 0 && Number.isSafeInteger(v.clock) && v.clock >= 0
+    ? { client:v.client, clock:v.clock } : null;
+  if (!value || typeof value !== 'object') return null;
+  const type = uid(value.type), item = uid(value.item);
+  const tname = value.tname === 'default' ? 'default' : null;
+  if (!(type || tname) || (value.item && !item)) return null;
+  return { type, item, tname, assoc:value.assoc === -1 ? -1 : 0 };
+}
+function cleanCursor(value) {
+  const anchor = cursorPosition(value?.anchor), head = cursorPosition(value?.head);
+  return anchor && head ? { anchor, head } : null;
+}
+
 class Room {
   constructor(session, fileId, editable) {
     this.events = new EventEmitter();
@@ -53,6 +77,9 @@ class Room {
     this.editable = editable;
     this.version = 0;
     this.people = new Map();
+    this.clock = 0;
+    this.user = { id:session.user.id, name:session.user.name, color:cursorColor(session.user.id) };
+    this.quotaFull = false;
     this.last = Date.now();
     const { origin } = session;
     const url = new URL('/collab/' + fileId + '?save=1', origin);
@@ -60,7 +87,7 @@ class Room {
     this.ws = new WebSocket(url, {
       origin,
       headers: { Cookie: session.cookie },
-      maxPayload: limit,
+      maxPayload: stateFrameLimit,
       handshakeTimeout: 12000,
     });
     this.ready = new Promise((resolve, reject) => {
@@ -70,18 +97,7 @@ class Room {
       }, 16000);
       this.ws.once('open', () => {
         this.ws.send(pack(0, Y.encodeStateVector(this.doc)));
-        const state = enc.createEncoder(),
-          frame = enc.createEncoder();
-        enc.writeVarUint(state, 1);
-        enc.writeVarUint(state, this.doc.clientID);
-        enc.writeVarUint(state, 1);
-        enc.writeVarString(
-          state,
-          JSON.stringify({ user: { id: session.user.id, name: session.user.name, color: '#47785d' } }),
-        );
-        enc.writeVarUint(frame, 1);
-        enc.writeVarUint8Array(frame, enc.toUint8Array(state));
-        this.ws.send(enc.toUint8Array(frame));
+        this.publish(null);
       });
       this.ws.on('message', (buffer) => {
         try {
@@ -91,6 +107,8 @@ class Room {
             this.auto = Boolean(dec.readVarUint(d));
             this.dirty = Boolean(dec.readVarUint(d));
             const ack = dec.readVarUint(d);
+            if (ack === 6) this.quotaFull = true;
+            else if (ack === 1 || !this.dirty) this.quotaFull = false;
             if (ack === 1 || ack === 6) this.events.emit('saved', ack);
           } else if (kind === 0) {
             const sub = dec.readVarUint(d),
@@ -109,8 +127,15 @@ class Room {
             for (let i = 0; i < count; i++) {
               const client = dec.readVarUint(states);
               dec.readVarUint(states);
-              const user = JSON.parse(dec.readVarString(states))?.user;
-              if (user?.name) this.people.set(client, String(user.name).slice(0, 64));
+              const data = JSON.parse(dec.readVarString(states));
+              const user = data?.user;
+              if (user?.name) this.people.set(client, {
+                user: {
+                  id: String(user.id || '').slice(0,100), name:String(user.name).slice(0,64),
+                  color: /^#[0-9a-f]{6}$/i.test(user.color) ? user.color : cursorColor(user.id),
+                },
+                cursor: cleanCursor(data.cursor),
+              });
               else this.people.delete(client);
             }
           } else return;
@@ -139,11 +164,13 @@ class Room {
   state(vector) {
     if (this.failure) throw this.failure;
     return {
-      people: [...new Set(this.people.values())],
+      people: [...new Set(Array.from(this.people.values(), state => state.user.name))],
+      presence: [...this.people].filter(([client]) => client !== this.doc.clientID),
       update: Buffer.from(Y.encodeStateAsUpdate(this.doc, vector)).toString('base64'),
       version: this.version,
       dirty: this.dirty,
       auto: this.auto,
+      quotaFull: this.quotaFull,
     };
   }
   async poll(p) {
@@ -153,10 +180,26 @@ class Room {
     }
     return this.state(vector);
   }
+  publish(cursor) {
+    if (this.failure || this.ws.readyState !== WebSocket.OPEN) return {};
+    const state = enc.createEncoder(), frame = enc.createEncoder();
+    enc.writeVarUint(state, 1);
+    enc.writeVarUint(state, this.doc.clientID);
+    enc.writeVarUint(state, ++this.clock);
+    enc.writeVarString(state, JSON.stringify({ user:this.user, cursor:cleanCursor(cursor) }));
+    enc.writeVarUint(frame, 1);
+    enc.writeVarUint8Array(frame, enc.toUint8Array(state));
+    this.ws.send(enc.toUint8Array(frame));
+    return {};
+  }
   async write(p) {
     if (!this.editable) throw error(403, '此文档仅供查看');
     if (this.failure || this.ws.readyState !== WebSocket.OPEN) throw this.failure || error(503, '协作连接已断开');
-    if (p.update) this.ws.send(pack(2, bytes(p.update)));
+    if (p.update) {
+      const frame = pack(2, bytes(p.update));
+      if (frame.byteLength >= updateLimit) throw error(413, '同步数据过大');
+      this.ws.send(frame);
+    }
     if (p.save) {
       const ack = once(this.events, 'saved', { signal: AbortSignal.timeout(12000) });
       this.ws.send(Buffer.from([4, 1]));
@@ -220,6 +263,9 @@ function evict(token) {
   if (!session) return;
   for (const room of session.rooms.values()) room.close();
   sessions.delete(token);
+}
+export function closeAllTeamSessions() {
+  for (const token of [...sessions.keys()]) evict(token);
 }
 setInterval(() => {
   for (const [token, s] of sessions) {
@@ -359,7 +405,7 @@ export async function teamRequest(p, token) {
   }
   if (op === 'room.open') {
     const file = (await api('/api/files/' + id(p.id), s)).data;
-    if (!['word', 'slide', 'sheet', 'mind', 'python'].includes(file.type) || file.engine !== 'native')
+    if (!['word', 'sheet', 'slide', 'mind', 'board', 'python'].includes(file.type) || file.engine !== 'native')
       throw error(400, '此格式无法在 Harness 中协作');
     if (s.rooms.size >= 12) throw error(429, '请先关闭其他协作文档');
     const room = new Room(s, file.id, file.permission === 'edit');
@@ -367,7 +413,12 @@ export async function teamRequest(p, token) {
     s.rooms.set(handle, room);
     try {
       await room.ready;
-      return { room: handle, editable: room.editable, ...room.state() };
+      return {
+        room: handle,
+        editable: room.editable,
+        vector: Buffer.from(Y.encodeStateVector(room.doc)).toString('base64'),
+        ...room.state(),
+      };
     } catch (e) {
       room.close();
       s.rooms.delete(handle);
@@ -385,6 +436,7 @@ export async function teamRequest(p, token) {
     }
     if (op === 'room.poll') return room.poll(p);
     if (op === 'room.send') return room.write(p);
+    if (op === 'room.cursor') return room.publish(p.cursor);
   }
   if (op === 'profile-get') return (await api('/api/me/profile',s)).data;
   if (op === 'profile-save' || op === 'profile-code') {
@@ -410,7 +462,7 @@ export async function teamRequest(p, token) {
       path = '/api/shared';
       break;
     case 'file.create':
-      if (!['word', 'slide', 'sheet', 'mind', 'python'].includes(p.type)) throw error(400, '不支持此文档类型');
+      if (!['word', 'sheet', 'slide', 'mind', 'board', 'python'].includes(p.type)) throw error(400, '不支持此文档类型');
       path = '/api/files';
       body = { teamId: id(p.team), name: p.name, type: p.type };
       break;
@@ -420,6 +472,35 @@ export async function teamRequest(p, token) {
       break;
     case 'join':
       path = '/api/links/' + id(p.id) + '/join';
+      body = {};
+      break;
+    case 'comment.list':
+      path = '/api/files/' + id(p.id) + '/comments';
+      break;
+    case 'comment.add':
+      path = '/api/files/' + id(p.id) + '/comments';
+      body = { body:p.body };
+      break;
+    case 'comment.edit':
+    case 'comment.resolve':
+    case 'comment.remove': {
+      const route = '/api/files/' + id(p.id) + '/comments/' + id(p.comment);
+      if (op === 'comment.remove') return (await api(route,s,undefined,'DELETE')).data;
+      const changes = op === 'comment.edit' ? {body:p.body} : {resolved:Boolean(p.resolved)};
+      return (await api(route,s,changes,'PATCH')).data;
+    }
+    case 'version.list':
+      path = '/api/files/' + id(p.id) + '/versions';
+      break;
+    case 'version.add':
+      path = '/api/files/' + id(p.id) + '/versions';
+      body = {label:p.label};
+      break;
+    case 'version.read':
+      path = '/api/files/' + id(p.id) + '/versions/' + id(p.version);
+      break;
+    case 'version.restore':
+      path = '/api/files/' + id(p.id) + '/versions/' + id(p.version) + '/restore';
       body = {};
       break;
     case 'personal.list':
@@ -436,7 +517,7 @@ export async function teamRequest(p, token) {
   if (op === 'me') return { ...data, origin };
   if (['files', 'shared'].includes(op))
     return data
-      .filter((f) => !f.deleted && f.engine === 'native' && ['word', 'sheet', 'slide', 'mind', 'python'].includes(f.type))
+      .filter((f) => !f.deleted && f.engine === 'native' && ['word', 'sheet', 'slide', 'mind', 'board', 'python'].includes(f.type))
       .map(({ id, name, type, team_id, updated_at }) => ({ id, name, type, team_id, updated_at }));
   return data;
 }

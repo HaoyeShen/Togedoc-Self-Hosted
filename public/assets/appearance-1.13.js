@@ -1,8 +1,9 @@
 (() => {
   const key = 'togedoc-page-theme';
   const modes = {
-    green: ['#19704a','#eef3ef'], blue: ['#0e61f2','#eaf0fa'],
-    dark: ['#7ea7ff','#121925'], custom: ['#7048bf','#f0edf7']
+    blue: ['#2563eb','#f6f8fb'],
+    dark: ['#60a5fa','#0b1120'],
+    custom: ['#6366f1','#f6f7fb']
   };
   const valid = color => /^#[0-9a-f]{6}$/i.test(color);
   const read = k => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -18,7 +19,7 @@
   function contrast(a,b) {
     const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);
   }
-  const inkOn = bg => contrast('#111825',bg)>contrast('#ffffff',bg)?'#111825':'#ffffff';
+  const inkOn = bg => contrast('#0f172a',bg)>contrast('#ffffff',bg)?'#0f172a':'#ffffff';
   function legible(color,bg) {
     const end=inkOn(bg);
     for(let n=0;n<=20;n++) {const shade=blend(color,end,n/20);if(contrast(shade,bg)>=4.5)return shade;}
@@ -26,20 +27,22 @@
   }
   const root=document.documentElement;
   function apply(mode,accent,canvas) {
-    if(!Object.hasOwn(modes,mode)) mode='green';
+    if(!Object.hasOwn(modes,mode)) mode='blue';
     if(!valid(accent))accent=modes.custom[0];
     if(!valid(canvas))canvas=modes.custom[1];
     const [brand,base]=mode==='custom'?[accent,canvas]:modes[mode];
     const dark=inkOn(base)==='#ffffff';
-    const surface=blend(base,'#ffffff',dark?.055:.82), ink=inkOn(base);
-    const selected=blend(surface,brand,dark?.22:.15);
+    const surface=dark?blend(base,'#ffffff',.085):'#ffffff', ink=inkOn(base);
+    const sidebar=dark?blend(base,'#ffffff',.032):'#ffffff';
+    const selected=blend(surface,brand,dark?.22:.10);
     const link=legible(brand,selected);
-    const palette={brand,canvas:base,surface,ink:blend(ink,base,.065),
-      secondary:legible(blend(ink,base,.32),surface), muted:legible(blend(ink,base,.41),base),
-      sidebar:blend(base,brand,dark?.045:.06),selected,soft:blend(base,surface,.30),
-      border:blend(base,ink,dark?.28:.25),mid:blend(base,brand,.44),
-      hover:blend(brand,inkOn(brand)==='#ffffff'?'#000000':'#ffffff',.15), link,
-      'on-brand':inkOn(brand),'on-hover':inkOn(blend(brand,inkOn(brand)==='#ffffff'?'#000000':'#ffffff',.15))};
+    const palette={brand,canvas:base,surface,ink:blend(ink,base,.04),
+      secondary:legible(blend(ink,base,.34),surface), muted:legible(blend(ink,base,.46),base),
+      sidebar,selected,soft:blend(base,surface,dark?.44:.56),
+      border:blend(base,ink,dark?.14:.085),'border-strong':blend(base,ink,dark?.24:.165),
+      mid:blend(base,brand,dark?.34:.32),
+      hover:blend(brand,inkOn(brand)==='#ffffff'?'#000000':'#ffffff',.14), link,
+      'on-brand':inkOn(brand),'on-hover':inkOn(blend(brand,inkOn(brand)==='#ffffff'?'#000000':'#ffffff',.14))};
     for(const [name,value] of Object.entries(palette))root.style.setProperty('--palette-'+name,value);
     root.dataset.theme=mode;root.dataset.scheme=dark?'dark':'light';
     root.dataset.customAccent=accent;root.dataset.customCanvas=canvas;
@@ -47,7 +50,10 @@
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content',brand);
     window.dispatchEvent(new Event('togedoc-appearance'));
   }
-  function restore(){apply(read(key)||'green',read(key+'-accent'),read(key+'-canvas'));}
+  function restore(){
+    const saved = read(key);
+    apply(saved || 'blue', read(key+'-accent'), read(key+'-canvas'));
+  }
   window.setTogedocAppearance=(mode,accent=root.dataset.customAccent,canvas=root.dataset.customCanvas)=>{
     apply(mode,accent,canvas);write(key,root.dataset.theme);write(key+'-accent',root.dataset.customAccent);write(key+'-canvas',root.dataset.customCanvas);
   };

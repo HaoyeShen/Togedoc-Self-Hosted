@@ -107,6 +107,10 @@ export default function PythonEditor({
   async function insertFile(file?: File) {
     const editor = view.current;
     if (!file || !editor || !editable) return;
+    if (file.size > 512 * 1024) {
+      setError("文件过大（上限 512 KB），请拆分后导入。");
+      return;
+    }
     try {
       const text = new TextDecoder("utf-8", { fatal: true }).decode(
         await file.arrayBuffer(),

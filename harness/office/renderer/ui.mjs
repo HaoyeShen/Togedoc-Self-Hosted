@@ -99,9 +99,11 @@ export function toolGroup(...controls) {
 }
 
 export function toolPages(toolbar, pages, ...fixed) {
+  pages = pages.filter(([, , ...groups]) => groups.some(group => group.childElementCount));
   const panels = pages.map(([label, , ...groups]) => {
     const panel = el('div', 'office-tool-page');
     panel.setAttribute('role', 'group');
+    panel.dataset.toolSection = label;
     panel.setAttribute('aria-label', label);
     panel.append(...groups);
     return panel;
@@ -119,12 +121,29 @@ export function toolPages(toolbar, pages, ...fixed) {
     toolbar.append(pinned);
   }
   toolbar.append(viewport, navigation);
+  const row = el('div', 'office-ribbon-row');
+  row.append(...Array.from(toolbar.children));
+  const sections = el('div', 'office-ribbon-sections');
+  sections.setAttribute('role', 'group');
+  sections.setAttribute('aria-label', '工具分类');
+  const sectionButtons = pages.map(([label, icon], n) => {
+    const button = action('', () => show(n), 'office-ribbon-section');
+    button.append(glyph(icon), el('span', '', label));
+    sections.append(button);
+    return button;
+  });
+  toolbar.classList.add('office-ribbon');
+  toolbar.append(sections, row);
   toolbar.setAttribute('aria-label', '文档编辑工具栏');
   let index = 0;
 
   function show(page, origin) {
     index = page;
     panels.forEach((panel, i) => { panel.hidden = i !== page; });
+    sectionButtons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === page)));
+    const section = sectionButtons[page];
+    if (section.offsetLeft < sections.scrollLeft || section.offsetLeft + section.offsetWidth > sections.scrollLeft + sections.clientWidth)
+      sections.scrollLeft = Math.max(0, section.offsetLeft - 8);
     viewport.scrollLeft = 0;
     picker.input.value = String(page);
     picker.control.firstChild.replaceWith(glyph(pages[page][1]));

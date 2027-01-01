@@ -3,13 +3,13 @@ import { createPortal } from "react-dom";
 import { Baseline, Check, ChevronDown, RotateCcw } from "lucide-react";
 
 const colors = [
-  ["墨黑", "#26342e"],
-  ["松绿", "#25664b"],
+  ["墨黑", "#172033"],
+  ["钴蓝", "#2563eb"],
   ["深蓝", "#245aa4"],
   ["紫罗兰", "#7845a0"],
   ["砖红", "#b23445"],
   ["琥珀", "#97570c"],
-  ["青蓝", "#137481"],
+  ["湖蓝", "#0369a1"],
   ["白色", "#ffffff"],
 ];
 
@@ -129,7 +129,7 @@ export default function FontColor({
                   {value?.toLowerCase() === color && (
                     <Check
                       size={16}
-                      color={color === "#ffffff" ? "#27382e" : "white"}
+                      color={color === "#ffffff" ? "#172033" : "white"}
                     />
                   )}
                 </button>

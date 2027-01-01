@@ -17,9 +17,14 @@ export function evaluateCell(
   ref: string,
   cells: Record<string, string>,
   visited = new Set<string>(),
+  cache?: Map<string, string | number>,
 ): string | number {
+  if (cache?.has(ref)) return cache.get(ref)!;
   const raw = cells[ref] || "";
-  if (!raw.startsWith("=")) return raw;
+  if (!raw.startsWith("=")) {
+    cache?.set(ref, raw);
+    return raw;
+  }
   if (visited.has(ref)) return "#CYCLE!";
   const path = new Set(visited);
   path.add(ref);
@@ -36,7 +41,7 @@ export function evaluateCell(
     if (tokens.join("") !== input) throw Error("#ERROR!");
     let i = 0;
     const num = (key: string): number => {
-      const val = evaluateCell(key, cells, path);
+      const val = evaluateCell(key, cells, path, cache);
       if (String(val).startsWith("#")) throw Error(String(val));
       if (val === "") return 0;
       const n = Number(val);
@@ -88,8 +93,18 @@ export function evaluateCell(
           return sum / values.length;
         }
         if (t === "COUNT") return values.length;
-        if (t === "MIN") return values.length ? Math.min(...values) : 0;
-        if (t === "MAX") return values.length ? Math.max(...values) : 0;
+        if (t === "MIN") {
+          if (!values.length) return 0;
+          let m = values[0];
+          for (let k = 1; k < values.length; k++) if (values[k] < m) m = values[k];
+          return m;
+        }
+        if (t === "MAX") {
+          if (!values.length) return 0;
+          let m = values[0];
+          for (let k = 1; k < values.length; k++) if (values[k] > m) m = values[k];
+          return m;
+        }
         if (t === "ROUND" && values.length === 2)
           return Number(
             values[0].toFixed(Math.max(0, Math.min(15, values[1]))),
@@ -127,11 +142,15 @@ export function evaluateCell(
     };
     const value = expression();
     if (i !== tokens.length || !Number.isFinite(value)) throw Error("#ERROR!");
-    return Math.round(value * 1e10) / 1e10;
+    const rounded = Math.round(value * 1e10) / 1e10;
+    cache?.set(ref, rounded);
+    return rounded;
   } catch (e) {
-    return e instanceof Error && e.message.startsWith("#")
+    const err = e instanceof Error && e.message.startsWith("#")
       ? e.message
       : "#ERROR!";
+    if (err !== "#CYCLE!") cache?.set(ref, err);
+    return err;
   }
 }
 

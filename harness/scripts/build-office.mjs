@@ -12,6 +12,7 @@ const options = {
     build.onResolve({ filter: /worker-body\.js\?raw$/ }, () => ({ path: 'worker', namespace: 'raw' }));
     build.onLoad({ filter: /.*/, namespace: 'raw' }, async () => ({ loader: 'text', contents: await readFile(new URL('../office/python/worker-body.js', import.meta.url), 'utf8') }));
   } }],
+  jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' },
   minify: true,
   bundle: true, platform: 'browser', format: 'esm', target: ['es2022'],
   outdir: 'public',

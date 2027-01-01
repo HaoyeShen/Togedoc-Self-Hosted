@@ -37,7 +37,7 @@ def application(root):
                  'python_server/seeds.json'):
         (root / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(BASE / path, root / path)
-    for module in ('__init__', 'app', 'board', 'collab', 'db', 'email_codes', 'formats',
+    for module in ('__init__', 'admin', 'keys', 'app', 'board', 'collab', 'db', 'email_codes', 'formats',
                    'github_login', 'healthcheck', 'human_check', 'manage', 'models',
                    'owner', 'personal', 'quota', 'settings'):
         path = 'python_server/' + module + '.py'
@@ -47,7 +47,7 @@ def application(root):
             raise ValueError('Unexpected symlink: ' + str(path))
         if not path.is_file() or path.name == '.DS_Store':
             continue
-        if path.suffix.lower() not in {'.css', '.js', '.svg', '.br', '.gz', '.html', '.woff', '.woff2', '.ttf', '.txt', '.wasm', '.png'}:
+        if path.suffix.lower() not in {'.css', '.js', '.svg', '.br', '.gz', '.html', '.woff', '.woff2', '.ttf', '.txt', '.wasm', '.png', '.jpg', '.webp'}:
             raise ValueError('Unexpected web resource: ' + str(path))
         dst = root / path.relative_to(BASE)
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -88,6 +88,11 @@ def with_runtime(root, target, cache):
         shutil.rmtree(root / 'vendor' / directory, ignore_errors=True)
     for name in ('config.example.toml', 'launcher.py', 'README.md'):
         shutil.copyfile(BASE / 'packaging' / name, root / name)
+    if target.startswith('linux-'):
+        shutil.copyfile(BASE / 'packaging/linux/linux-config.py', root / 'linux-config.py')
+        (root / 'linux').mkdir()
+        for script in ('togedoc.service', 'cli.sh', 'provision.sh', 'activate.sh'):
+            shutil.copyfile(BASE / 'packaging/linux' / script, root / 'linux' / script)
     if target.startswith('windows'):
         (root / 'togedoc.cmd').write_text((BASE / 'packaging/togedoc.cmd').read_text(), newline='\r\n')
     else:

@@ -13,6 +13,7 @@ import {
   WidthType,
   ImageRun,
   ExternalHyperlink,
+  ShadingType,
 } from "docx";
 function officeColor(value: unknown): string | undefined {
   return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value.slice(1) : undefined;
@@ -20,24 +21,36 @@ function officeColor(value: unknown): string | undefined {
 function inline(nodes: any[] = []): any[] {
   return nodes.flatMap((n) => {
     if (n.type === "hardBreak") return [new TextRun({ break: 1 })];
+    if (n.type === "mathInline") return [new TextRun({ text: String(n.attrs?.latex || ""), font: "Cambria Math" })];
+    if (n.type === "footnote" || n.type === "endnote") {
+      const note = String(n.attrs?.text || "").trim();
+      return note ? [new TextRun({ text: `[${note}]`, superScript: true })] : [];
+    }
     if (n.type === "text") {
       const marks = n.marks || [];
       const has = (t: string) => marks.some((m: any) => m.type === t);
       const textStyle = marks.find((m: any) => m.type === "textStyle")?.attrs || {};
+      const runBg = officeColor(textStyle.backgroundColor);
       const run = new TextRun({
         text: n.text || "",
         bold: has("bold"),
         italics: has("italic"),
+        superScript: has("superscript"),
+        subScript: has("subscript"),
         color: officeColor(textStyle.color),
+        shading: runBg ? { type: ShadingType.CLEAR, fill: runBg, color: "auto" } : undefined,
         strike: has("strike"),
         underline: has("underline") ? {} : undefined,
-        font: "Microsoft YaHei",
+        font: typeof textStyle.fontFamily === "string" && textStyle.fontFamily.trim()
+          ? textStyle.fontFamily.trim().split(",")[0].replace(/["']/g, "")
+          : "Microsoft YaHei",
         size: /^\d+(?:\.\d+)?pt$/.test(textStyle.fontSize) ? Math.round(2 * parseFloat(textStyle.fontSize)) : 22,
       });
       const link = marks.find((m: any) => m.type === "link");
+      const href = typeof link?.attrs?.href === "string" && /^(https?:\/\/|mailto:)/i.test(link.attrs.href.trim()) ? link.attrs.href.trim() : "";
       return [
-        link
-          ? new ExternalHyperlink({ children: [run], link: link.attrs.href })
+        href
+          ? new ExternalHyperlink({ children: [run], link: href })
           : run,
       ];
     }
@@ -53,13 +66,17 @@ function blocks(nodes: any[] = []): any[] {
           rows: (n.content || []).map(
             (r: any) =>
               new TableRow({
-                children: (r.content || []).map(
-                  (c: any) =>
-                    new TableCell({
-                      children: blocks(c.content),
-                      columnSpan: c.attrs?.colspan || 1,
-                    }),
-                ),
+                children: (r.content || []).map((c: any) => {
+                  const cellBg = officeColor(c.attrs?.backgroundColor);
+                  return new TableCell({
+                    children: blocks(c.content),
+                    columnSpan: c.attrs?.colspan || 1,
+                    rowSpan: c.attrs?.rowspan || 1,
+                    shading: cellBg
+                      ? { type: ShadingType.CLEAR, fill: cellBg, color: "auto" }
+                      : undefined,
+                  });
+                }),
               }),
           ),
         }),
@@ -97,7 +114,41 @@ function blocks(nodes: any[] = []): any[] {
         }),
       ];
     }
-    if (n.type === "blockquote") return blocks(n.content);
+    if (n.type === "taskList")
+      return (n.content || []).flatMap((item: any) =>
+        (item.content || []).map(
+          (p: any, idx: number) =>
+            new Paragraph({
+              children: [
+                ...(idx === 0 ? [new TextRun(item.attrs?.checked ? "☑ " : "☐ ")] : []),
+                ...inline(p.content),
+              ],
+              spacing: { after: 120 },
+            }),
+        ),
+      );
+    if (n.type === "blockquote" || n.type === "callout") return blocks(n.content);
+    if (n.type === "codeBlock")
+      return [
+        new Paragraph({
+          children: [
+            new TextRun({
+              text: (n.content || []).map((c: any) => c.text || "").join(""),
+              font: "Consolas",
+            }),
+          ],
+          spacing: { after: 160 },
+        }),
+      ];
+    if (n.type === "mathBlock")
+      return [
+        new Paragraph({
+          children: [new TextRun({ text: String(n.attrs?.latex || ""), font: "Cambria Math" })],
+          alignment: "center",
+          spacing: { after: 180 },
+        }),
+      ];
+    if (n.type === "pageBreak") return [new Paragraph({ pageBreakBefore: true })];
     if (n.type === "horizontalRule")
       return [new Paragraph("─────────────────────────────────")];
     return [

@@ -103,6 +103,7 @@ export function toolPages(toolbar, pages, ...fixed) {
   const panels = pages.map(([label, , ...groups]) => {
     const panel = el('div', 'office-tool-page');
     panel.setAttribute('role', 'group');
+    panel.dataset.toolSection = label;
     panel.setAttribute('aria-label', label);
     panel.append(...groups);
     return panel;

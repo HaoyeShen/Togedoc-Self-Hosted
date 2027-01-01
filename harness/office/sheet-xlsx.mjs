@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { readZipText } from './zip-safe.mjs';
 import { XMLParser } from 'fast-xml-parser';
 import { posix } from 'node:path';
 import { cellRange, rangeAddress, sheetCell } from './sheet-tools.mjs';
@@ -10,7 +11,10 @@ const escape = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', 
 
 export async function importSheetSettings(buffer, sheets) {
   const zip = await JSZip.loadAsync(buffer);
-  const xml = async path => zip.file(path) ? parser.parse(await zip.file(path).async('string')) : {};
+  const xml = async path => {
+    const text = await readZipText(zip, path, 20_000_000);
+    return text ? parser.parse(text) : {};
+  };
   const [workbook, rels] = await Promise.all([xml('xl/workbook.xml'), xml('xl/_rels/workbook.xml.rels')]);
   const order = array(workbook.workbook?.sheets?.sheet);
   const links = array(rels.Relationships?.Relationship);

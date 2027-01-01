@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-export type Theme = "green" | "blue" | "dark" | "custom";
+export type Theme = "blue" | "dark" | "custom";
 declare global { interface Window {setTogedocAppearance:(theme:Theme,accent?:string,canvas?:string)=>void} }
 export const chooseTheme = (value:Theme,accent?:string,canvas?:string) => window.setTogedocAppearance(value,accent,canvas);
 function subscribe(listener:()=>void) {

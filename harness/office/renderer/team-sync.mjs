@@ -1,9 +1,18 @@
 import * as Y from 'yjs';
+import { Awareness, applyAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness';
+import * as encoding from 'lib0/encoding';
 import { recordCopy } from './team-cache.mjs';
 import { readModel, writeModel } from './team-model.mjs';
 
-const from64 = (value) => Uint8Array.from(atob(value), (c) => c.charCodeAt(0));
+function from64(value) {
+  if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(value);
+  const raw = atob(value);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return bytes;
+}
 function to64(bytes) {
+  if (typeof bytes.toBase64 === 'function') return bytes.toBase64();
   let str = '';
   for (let i = 0; i < bytes.length; i += 16384) str += String.fromCharCode(...bytes.subarray(i, i + 16384));
   return btoa(str);
@@ -63,6 +72,45 @@ export async function openSync(api, file, { source, cached, onChange, status }) 
     dirtyServer = false,
     needsReconnect = false;
   const personal = file.mode === 'personal';
+  const awareness = !personal && file.type === 'word' ? new Awareness(doc) : null;
+  let cursorTimer, sendingCursor = false, cursorPending = false;
+  let pollController;
+  function publishCursor() {
+    if (!awareness || closed || terminal || !handle) return;
+    cursorPending = true;
+    if (cursorTimer || sendingCursor) return;
+    cursorTimer = setTimeout(async () => {
+      cursorTimer = undefined;
+      if (closed || terminal || needsReconnect) return;
+      sendingCursor = true;
+      cursorPending = false;
+      try { await api('room.cursor', {room:handle,cursor:awareness.getLocalState()?.cursor || null}); }
+      catch { /* The document poll owns reconnect and permission handling. */ }
+      finally {
+        sendingCursor = false;
+        if (cursorPending) publishCursor();
+      }
+    }, 65);
+  }
+  awareness?.on('update', (_,origin) => { if (origin === 'local') publishCursor(); });
+  function receiveCursors(presence) {
+    if (!awareness || !Array.isArray(presence)) return;
+    const peers = new Map(presence);
+    peers.delete(awareness.clientID);
+    const gone = [...awareness.getStates().keys()].filter(id=>id !== awareness.clientID && !peers.has(id));
+    if (gone.length) removeAwarenessStates(awareness,gone,remote);
+    if (!peers.size) return;
+    // Snapshots may straddle a reconnect. Use local monotonic sequence numbers
+    // for the renderer replica and never echo a remote update as our own.
+    const data = encoding.createEncoder();
+    encoding.writeVarUint(data,peers.size);
+    for (const [id,state] of peers) {
+      encoding.writeVarUint(data,id);
+      encoding.writeVarUint(data,(awareness.meta.get(id)?.clock || 0)+1);
+      encoding.writeVarString(data,JSON.stringify(state));
+    }
+    applyAwarenessUpdate(awareness,encoding.toUint8Array(data),remote);
+  }
   const report = (message) => {
     if (!closed) status(message, people);
   };
@@ -91,7 +139,16 @@ export async function openSync(api, file, { source, cached, onChange, status }) 
     people = frame.people || [];
     dirtyServer = frame.dirty;
     Y.applyUpdate(doc, from64(frame.update), remote);
-    report(writable ? (dirty || dirtyServer ? '协作中 · 待保存' : '协作中 · 已同步') : '仅查看');
+    receiveCursors(frame.presence);
+    if (!writable) {
+      report('仅查看');
+    } else if (frame.quotaFull) {
+      report('云存储空间不足 · 自动保存未完成');
+    } else if (dirty || dirtyServer) {
+      report(frame.auto ? '协作中 · 自动保存中' : '协作中 · 待保存');
+    } else {
+      report(frame.auto ? '协作中 · 自动保存已同步' : '协作中 · 已同步');
+    }
   }
   async function connect() {
     const result = await api('room.open', { id: file.id });
@@ -106,6 +163,7 @@ export async function openSync(api, file, { source, cached, onChange, status }) 
     handle = result.room;
     writable = result.editable;
     applyFrame(result);
+    return result.vector;
   }
   async function send(save) {
     if (!writable || closed) return;
@@ -127,25 +185,29 @@ export async function openSync(api, file, { source, cached, onChange, status }) 
   }
   const enqueue = (save) => (saves = saves.catch(() => {}).then(() => send(save)));
   async function poll() {
+    pollController = new AbortController();
+    const { signal } = pollController;
     let retry = 800;
-    while (!closed && !terminal) {
+    while (!closed && !terminal && !signal.aborted) {
       try {
         if (needsReconnect) {
           const old = handle;
-          await connect();
+          const vector = await connect();
           if (closed) break;
-          needsReconnect = false;
           await api('room.close', { room: old }).catch(() => {});
-          if (dirty && writable) {
-            pending = [Y.encodeStateAsUpdate(doc)];
-            await enqueue(false);
-          }
+          await saves.catch(() => {});
+          if (closed) break;
+          if (dirty && writable) pending = [Y.encodeStateAsUpdate(doc, from64(vector))];
+          needsReconnect = false;
+          publishCursor();
+          if (pending.length) await enqueue(false);
         }
-        const result = await api('room.poll', { room: handle, version, vector: to64(Y.encodeStateVector(doc)) });
-        if (!closed) applyFrame(result);
+        if (signal.aborted) break;
+        const result = await api('room.poll', { room:handle,version,vector:to64(Y.encodeStateVector(doc)) },signal);
+        if (!closed && !signal.aborted) applyFrame(result);
         retry = 800;
       } catch (e) {
-        if (closed) break;
+        if (closed || signal.aborted) break;
         if ([401, 403, 404, 409].includes(e.status)) {
           terminal = true;
           report(e.message);
@@ -226,7 +288,7 @@ export async function openSync(api, file, { source, cached, onChange, status }) 
     return false;
   }
   return {
-    doc,
+    doc, awareness,
     get writable() {
       return writable && !terminal;
     },
@@ -237,6 +299,20 @@ export async function openSync(api, file, { source, cached, onChange, status }) 
       return terminal;
     },
     sync,
+    async restore(versionId) {
+      if (personal || !this.writable || closed) throw Error('文档权限已变更');
+      if (!await sync()) throw Error('仍有未保存的修改，请保存后重试。');
+      // A successful restore invalidates the old websocket. Retire the long
+      // poll before requesting it, and resume this room only if it failed.
+      pollController?.abort();
+      clearTimeout(cursorTimer);
+      try {
+        await api('version.restore', {id:file.id, version:versionId});
+      } catch (e) {
+        if (!closed && !terminal) { void poll(); publishCursor(); }
+        throw e;
+      }
+    },
     async close({ discard = false } = {}) {
       if (closed) return;
       clearTimeout(timer);
@@ -246,6 +322,8 @@ export async function openSync(api, file, { source, cached, onChange, status }) 
         if (!discard) await sync().catch((e) => report(e.message));
       }
       closed = true;
+      pollController?.abort();
+      clearTimeout(cursorTimer);
       if (handle) await api('room.close', { room: handle }).catch(() => {});
       doc.destroy();
     },

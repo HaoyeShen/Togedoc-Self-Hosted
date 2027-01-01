@@ -180,7 +180,7 @@
             "id": "slide-1",
             "title": "演示文稿标题",
             "subtitle": "点击编辑副标题",
-            "color": "#e8eee4",
+            "color": "#eef4ff",
             "layout": "cover"
           }
         ]
@@ -191,7 +191,7 @@
             "id": "slide-1",
             "title": "让好的想法\n在一起生长",
             "subtitle": "TOGETHER, WE CREATE.\n团队项目提案 · 2026",
-            "color": "#e8eee4",
+            "color": "#eef4ff",
             "layout": "cover"
           },
           {
@@ -212,7 +212,7 @@
             "label": "中心主题",
             "x": 0,
             "y": 160,
-            "color": "#47785d",
+            "color": "#2563eb",
             "parent": null
           }
         ]
@@ -224,7 +224,7 @@
             "label": "一个好想法",
             "x": 0,
             "y": 160,
-            "color": "#47785d",
+            "color": "#2563eb",
             "parent": null
           },
           {
@@ -287,7 +287,7 @@
             "kind": "text",
             "text": "讨论主题",
             "size": 32,
-            "color": "#32654d",
+            "color": "#1e40af",
             "time": 0
           }
         ]

@@ -46,8 +46,9 @@ export function snapshot(file) {
     base.source = clip(file.content.source, snapshotBudget);
     base.truncated = file.content.source.length > snapshotBudget;
   } else if (file.type === 'word') {
-    base.blocks = file.content.content.slice(0, 800).map((block, index) => ({ index, kind: block.type, text: clip(wordText(block)) }));
-    base.truncated = left <= 0 || file.content.content.length > 800;
+    const content = Array.isArray(file.content?.content) ? file.content.content : [];
+    base.blocks = content.slice(0, 800).map((block, index) => ({ index, kind: block.type, text: clip(wordText(block)) }));
+    base.truncated = left <= 0 || content.length > 800;
   } else if (file.type === 'sheet') {
     base.sheets = sheetsOf(file.content).map(sheet => {
       const cells = {};

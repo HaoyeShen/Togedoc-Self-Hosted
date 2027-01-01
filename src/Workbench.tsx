@@ -1,7 +1,10 @@
+import { Building2 } from "lucide-react";
+import { mountStudio } from "./components/studio-motion";
 import { loaders, warmEditors } from "./editors/components";
 import { GenerateFile } from "./agent/GenerateFile";
 import CloudStorage from "./components/CloudStorage";
 import { ThemePicker } from "./components/ThemePicker";
+import { LanguageSwitcher } from "./i18n";
 import { AgentSettings } from "./agent/AgentSettings";
 import { loadSettings } from "./agent/settings";
 import { useMediaQuery } from "./useMediaQuery";
@@ -16,6 +19,7 @@ import {ActionMenu,contextTriggers,type Anchor} from "./components/ContextMenu";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   Search,
+  RefreshCw,
   FilePlus2,
   Plus,
   Upload,
@@ -49,8 +53,9 @@ import {
   PanelLeftClose,
   ShieldCheck,
   ArrowLeft,
+  Sparkles,
 } from "lucide-react";
-import { api, post, patch, typeLabel, when } from "./api";
+import { api, post, patch, typeLabel, when, readRecent, formatSize } from "./api";
 import type { FileItem, FileType, Session, Team } from "./types";
 import {
   Logo,
@@ -171,10 +176,13 @@ function Workspace({connection,onConnect,
   connection:string; onConnect:()=>void;
 }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const [teamId, setTeamId] = useState(
       () => localStorage.getItem("togedoc-team") || session.teams[0]?.id,
     ),
-    [nav, setNav] = useState("home"),
+    [nav, setNav] = useState(() =>
+      new URLSearchParams(window.location.search).get("view") === "trash" ? "trash" : "home",
+    ),
     [type, setType] = useState("all"),
     [query, setQuery] = useState(""),
     [view, setView] = useState(
@@ -189,7 +197,7 @@ function Workspace({connection,onConnect,
     [newTeam, setNewTeam] = useState(false),
     [teamMenu, setTeamMenu] = useState(false),
     [mobile, setMobile] = useState(false),
-    [navHidden,setNavHidden]=useState(()=>localStorage.getItem("togedoc-nav-hidden")==="1"),
+    [navHidden,setNavHidden]=useState(()=>localStorage.getItem("togedoc-nav-hidden")!=="0"),
     [share, setShare] = useState<FileItem | "team" | null>(null),
     [rename, setRename] = useState<FileItem | null>(null),
     [move, setMove] = useState<FileItem | null>(null),
@@ -203,14 +211,27 @@ function Workspace({connection,onConnect,
     [purge, setPurge] = useState<FileItem | null>(null),
     [purging, setPurging] = useState(false),
     [sort, setSort] = useState("updated");
+  const [emptyTrash,setEmptyTrash]=useState<FileItem[]|null>(null);
   const [modeFilter,setModeFilter]=useState("all");
   const [template,setTemplate]=useState(false);
   const backupInput=useRef<HTMLInputElement>(null);
+  const filesRef=useRef<FileItem[]>([]);
+  filesRef.current=files;
+  const loadedContext=useRef("");
   const owner=session.user.id;
   const generation=useRef(0);
   const team = session.teams.find((t) => t.id === teamId) || session.teams[0];
   const isEditor = team?.role !== "viewer";
   const canInvite = ["owner", "admin"].includes(team?.role || "");
+  useEffect(() => {
+    const viewParam = new URLSearchParams(location.search).get("view");
+    if (viewParam === "trash") {
+      setNav("trash");
+      setFolder(null);
+      setQuery("");
+      setType("all");
+    }
+  }, [location.search]);
   useEffect(() => {
     if (!session.teams.some((t) => t.id === teamId) && session.teams[0])
       setTeamId(session.teams[0].id);
@@ -219,7 +240,13 @@ function Workspace({connection,onConnect,
     if (!team) return;
     const version=++generation.current;
     setBusy(true);
-    setFiles([]);
+    // Keep the current list on screen during a refresh in the same view, so actions such as
+    // starring a file do not blank the grid. Switching team or section starts from empty.
+    const context=team.id+"|"+nav;
+    const refreshing=loadedContext.current===context && filesRef.current.length>0;
+    loadedContext.current=context;
+    if(!refreshing) setFiles([]);
+    let gated=refreshing;
     const shared = nav === "shared";
     let teamFiles: FileItem[] = [];
     let remote: Personal[] = [];
@@ -227,7 +254,7 @@ function Workspace({connection,onConnect,
     let cloudUnavailable = false;
 
     function publish() {
-      if (version !== generation.current) return;
+      if (version !== generation.current || gated) return;
       const merged = new Map<string,FileItem>();
       for (const file of [...teamFiles, ...remote]) merged.set(file.id, file);
       for (const file of local) {
@@ -253,6 +280,8 @@ function Workspace({connection,onConnect,
       );
     }
     await Promise.all(jobs);
+    gated=false;
+    publish();
     if (version === generation.current) setBusy(false);
   }, [team?.id, nav, owner,notify]);
   useEffect(() => {
@@ -295,21 +324,43 @@ function Workspace({connection,onConnect,
     window.addEventListener("keydown", fn);
     return () => window.removeEventListener("keydown", fn);
   }, [isEditor,nav]);
+  useEffect(() => {
+    if (!teamMenu) return;
+    const outside = (e: PointerEvent) => {
+      if (!(e.target as Element).closest(".space-picker-wrap")) setTeamMenu(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setTeamMenu(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    window.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      window.removeEventListener("keydown", escape);
+    };
+  }, [teamMenu]);
   const narrow = useMediaQuery("(max-width: 900px), (pointer: coarse) and (max-width: 1000px) and (max-height: 540px)");
   const navExpanded = narrow ? mobile : !navHidden;
   const navLabel = navExpanded ? "收起侧栏" : "展开侧栏";
   const navToggle = useRef<HTMLButtonElement>(null);
   const navClose = useRef<HTMLButtonElement>(null);
+  const closeDrawer = useCallback((returnFocus = false) => {
+    if (narrow) setMobile(false);
+    else { setNavHidden(true); localStorage.setItem("togedoc-nav-hidden", "1"); }
+    setTeamMenu(false);
+    if (returnFocus) requestAnimationFrame(() => navToggle.current?.focus());
+  }, [narrow]);
   useEffect(() => {
-    if (!narrow) { setMobile(false); return; }
-    if (!mobile) return;
-    navClose.current?.focus();
+    if (!narrow) setMobile(false);
+    if (!navExpanded) return;
+    if (!teamMenu && !document.activeElement?.closest("#workspace-nav")) navClose.current?.focus({ preventScroll: true });
     const close = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { setMobile(false); requestAnimationFrame(() => navToggle.current?.focus()); }
+      if (event.defaultPrevented || event.isComposing || document.querySelector('[role="dialog"],dialog[open]')) return;
+      if (event.key === "Escape" && !teamMenu) closeDrawer(true);
     };
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
-  }, [mobile, narrow]);
+  }, [navExpanded, narrow, closeDrawer, teamMenu]);
   const go = (next: string) => {
     setNav(next);
     setFolder(null);
@@ -375,73 +426,76 @@ function Workspace({connection,onConnect,
     trash: "回收站",
     files: "团队文件",
   };
-  const recentIds: string[] = JSON.parse(
-    localStorage.getItem("togedoc-recent") || "[]",
-  );
+  const recentIds: string[] = readRecent();
   const display =
     nav === "recent"
       ? visible
           .filter((f) => recentIds.includes(f.id))
           .sort((a, b) => recentIds.indexOf(a.id) - recentIds.indexOf(b.id))
       : visible;
+  const sceneRef = useCallback((scene: HTMLDivElement | null) => {
+    if (scene) return mountStudio(scene);
+  }, []);
   const doView = (v: string) => {
     setView(v);
     localStorage.setItem("togedoc-view", v);
   };
   return (
     <div className={"workspace"+(!narrow && navHidden?" nav-hidden":"")} {...workspaceContext}>
-      <aside id="workspace-nav" className={`sidebar ${mobile ? "open" : ""}`}
-        inert={narrow ? !mobile : navHidden} aria-label="工作台导航"
+      <aside id="workspace-nav" className={`sidebar ${navExpanded ? "open" : ""}`}
+        inert={!navExpanded} aria-hidden={!navExpanded} aria-label="工作台导航"
         onClick={e => {
           const button = (e.target as Element).closest("button");
-          if (mobile && button && !button.matches(".space-picker")) setMobile(false);
+          if (navExpanded && button && !button.matches(".space-picker,.drawer-switch")) closeDrawer();
         }}>
-        {narrow && mobile && <button type="button" className="nav-switch drawer-switch" ref={navClose}
+        {navExpanded && <button type="button" className="nav-switch drawer-switch" ref={navClose}
           aria-label="收起侧栏" aria-controls="workspace-nav" aria-expanded="true"
-          onClick={() => { setMobile(false); requestAnimationFrame(() => navToggle.current?.focus()); }}>
+          onClick={() => closeDrawer(true)}>
           <PanelLeftClose aria-hidden="true" /><span className="nav-switch-label">收起侧栏</span>
         </button>}
         <Logo />
-        <div className="space-picker-wrap">
-          <button
-            className="space-picker"
-            onClick={() => setTeamMenu(!teamMenu)}
-          >
-            <span className="space-letter">{team?.name[0] || "T"}</span>
-            <span>
-              <b>{team?.name || "团队空间"}</b>
-            </span>
-            <ChevronDown size={15} />
-          </button>
-          {teamMenu && (
-            <div className="team-dropdown">
-              {session.teams.map((t) => (
+        {narrow && (
+          <div className="space-picker-wrap">
+            <button
+              className="space-picker"
+              onClick={() => setTeamMenu(!teamMenu)}
+            >
+              <span className="space-letter">{team?.name[0] || "T"}</span>
+              <span>
+                <b>{team?.name || "团队空间"}</b>
+              </span>
+              <ChevronDown size={15} />
+            </button>
+            {teamMenu && (
+              <div className="team-dropdown">
+                {session.teams.map((t) => (
+                  <button
+                    className={team?.id === t.id ? "selected" : ""}
+                    key={t.id}
+                    onClick={() => {
+                      setTeamId(t.id);
+                      localStorage.setItem("togedoc-team", t.id);
+                      setFolder(null);
+                      setTeamMenu(false);
+                    }}
+                  >
+                    {t.name}
+                    {team?.id === t.id && <Check size={14} />}
+                  </button>
+                ))}
                 <button
-                  className={team?.id === t.id ? "selected" : ""}
-                  key={t.id}
                   onClick={() => {
-                    setTeamId(t.id);
-                    localStorage.setItem("togedoc-team", t.id);
-                    setFolder(null);
+                    setNewTeam(true);
                     setTeamMenu(false);
                   }}
                 >
-                  {t.name}
-                  {team?.id === t.id && <Check size={14} />}
+                  <Plus size={15} />
+                  创建团队空间
                 </button>
-              ))}
-              <button
-                onClick={() => {
-                  setNewTeam(true);
-                  setTeamMenu(false);
-                }}
-              >
-                <Plus size={15} />
-                创建团队空间
-              </button>
-            </div>
-          )}
-        </div>
+              </div>
+            )}
+          </div>
+        )}
         <nav className="main-nav">
           {[
             { id: "home", label: "我的工作台", icon: Home },
@@ -523,7 +577,7 @@ function Workspace({connection,onConnect,
               {canInvite ? "邀请团队成员" : "查看团队成员"} <ArrowUpRight size={15} />
             </button>
           </div>
-          <CloudStorage session={session} />
+          <CloudStorage session={session} onOpenTrash={() => go("trash")} />
           <button className="profile" onClick={() => setAccount(true)}>
             <Avatar image={session.user.avatar} name={session.user.name} size={34} />
             <span>
@@ -534,12 +588,10 @@ function Workspace({connection,onConnect,
           </button>
         </div>
       </aside>
-      {mobile && (
-        <div className="sidebar-scrim" onClick={() => setMobile(false)} />
-      )}
-      <main className="main" inert={narrow && mobile} aria-hidden={narrow && mobile || undefined}>
-        <header className="topbar">
-          <div className="breadcrumbs">
+      {navExpanded && <div className="sidebar-scrim" onClick={() => closeDrawer(true)} aria-hidden="true" />}
+      <main className="main" inert={navExpanded} aria-hidden={navExpanded}>
+        <header className="topbar topbar-studio">
+          <div className="topbar-left">
             <button
               type="button" className="nav-switch"
               onClick={() => {
@@ -551,33 +603,101 @@ function Workspace({connection,onConnect,
               {navExpanded ? <PanelLeftClose aria-hidden="true" /> : <PanelLeftOpen aria-hidden="true" />}
               <span className="nav-switch-label">{navLabel}</span>
             </button>
-            <span>{team?.name}</span>
-            <ChevronRight size={14} />
-            <b>{folderItem?.name || headings[nav]}</b>
+            <button type="button" className="topbar-brand-btn" onClick={() => go("home")} aria-label="返回工作台首页">
+              <Logo small />
+            </button>
+            {!narrow && (
+              <div className="space-picker-wrap topbar-space-picker">
+                <button
+                  type="button"
+                  className="space-picker compact"
+                  aria-expanded={teamMenu}
+                  onClick={() => setTeamMenu(!teamMenu)}
+                >
+                  <span className="space-letter">{team?.name[0] || "T"}</span>
+                  <b>{team?.name || "团队空间"}</b>
+                  <ChevronDown size={14} />
+                </button>
+                {teamMenu && (
+                  <div className="team-dropdown">
+                    {session.teams.map((t) => (
+                      <button
+                        className={team?.id === t.id ? "selected" : ""}
+                        key={t.id}
+                        onClick={() => {
+                          setTeamId(t.id);
+                          localStorage.setItem("togedoc-team", t.id);
+                          setFolder(null);
+                          setTeamMenu(false);
+                        }}
+                      >
+                        {t.name}
+                        {team?.id === t.id && <Check size={14} />}
+                      </button>
+                    ))}
+                    <button
+                      onClick={() => {
+                        setNewTeam(true);
+                        setTeamMenu(false);
+                      }}
+                    >
+                      <Plus size={15} />
+                      创建团队空间
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+            <nav className="topbar-nav" aria-label="主导航">
+              {[
+                { id: "home", label: "工作台" },
+                { id: "recent", label: "最近" },
+                { id: "favorites", label: "收藏" },
+                { id: "shared", label: "共享" },
+              ].map((item) => (
+                <button
+                  type="button"
+                  key={item.id}
+                  aria-current={nav === item.id && !folder ? "page" : undefined}
+                  className={nav === item.id && !folder ? "active" : ""}
+                  onClick={() => go(item.id)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </nav>
+          </div>
+          <div className="global-search integrated-search">
+            <Search size={16} />
+            <input
+              id="global-search" aria-label="搜索文件" type="search" enterKeyHint="search"
+              placeholder="搜索文件…"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                if (nav === "team") setNav("home");
+              }}
+              onKeyDown={(e) => {
+                if (e.key !== "Escape") return;
+                if (query) setQuery("");
+                else e.currentTarget.blur();
+              }}
+            />
+            {query
+              ? <button type="button" className="search-clear" aria-label="清除搜索" onClick={() => { setQuery(""); document.getElementById("global-search")?.focus(); }}><X size={14} /></button>
+              : <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>}
           </div>
           <div className="topbar-right">
-            <button className="secondary compact server-connect" title="立即连接服务器并同步云端文档（工作台每 30 分钟检查更新）" onClick={onConnect} aria-label={connection}>
-              <RotateCcw size={15}/><span className="connection-full">{connection}</span>
-              <span className="connection-short">{connection === "连接服务器" ? "连接" : connection.split(" ")[0]}</span>
+            <button type="button" className="icon-button server-connect" data-tip={connection}
+              onClick={onConnect} aria-label={connection} aria-live="polite">
+              <RefreshCw size={18} aria-hidden="true" />
             </button>
-            <DesktopDownload />
-            <div className="global-search integrated-search">
-              <Search size={16} />
-              <input
-                id="global-search" aria-label="搜索文件" type="search" enterKeyHint="search"
-                placeholder="搜索文件…"
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  if (nav === "team") setNav("home");
-                }}
-              />
-              <kbd>⌘ K</kbd>
-            </div>
             <button
               className="icon-button notification-button"
               aria-label="团队动态"
+              disabled={!team}
               onClick={async () => {
+                if (!team) return;
                 try {
                   setActivity(await api(`/teams/${team.id}/activity`));
                 } catch (e) {
@@ -587,6 +707,7 @@ function Workspace({connection,onConnect,
             >
               <Bell size={19} />
             </button>
+            <WorkspaceOptions onHelp={() => setHelp(true)} onTemplates={() => setTemplates(true)} />
             <div className="topbar-divider" />
             <button
               className="avatar-button"
@@ -598,7 +719,17 @@ function Workspace({connection,onConnect,
           </div>
         </header>
         <div className="workspace-content">
-          {nav === "team" ? (
+          {!team ? (
+            <Empty
+              title="还没有加入任何团队"
+              description="创建一个团队空间即可开始新建文档、表格、演示与协作。"
+              action={
+                <button className="primary" onClick={() => setNewTeam(true)}>
+                  <Plus size={16} /> 新建团队
+                </button>
+              }
+            />
+          ) : nav === "team" ? (
             <TeamPage
               team={team}
               userId={session.user.id}
@@ -609,6 +740,41 @@ function Workspace({connection,onConnect,
             <>
               {nav === "home" && !folder && !query && (
                 <>
+                  <section className="workspace-hero">
+                    <img
+                      className="workspace-hero-bg"
+                      srcSet="/assets/optimized/workspace-hero.webp 1x"
+                      src="/assets/workspace-hero.jpg"
+                      alt=""
+                      aria-hidden="true"
+                    />
+                    <div className="studio-scene" ref={sceneRef} aria-hidden="true" />
+                    <div className="workspace-hero-veil" aria-hidden="true" />
+                    <div className="workspace-hero-content">
+                      <h1>{"欢迎回来，" + session.user.name}</h1>
+                      <p>文档、表格、演示、导图、白板与 Python，全能协作创作工作台。</p>
+                      <div className="workspace-hero-actions">
+                        {isEditor && (
+                          <button
+                            type="button"
+                            className="primary"
+                            onClick={() => setCreate("word")}
+                          >
+                            <Plus size={15} aria-hidden="true" />
+                            立即创作文档
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="secondary"
+                          onClick={() => setGenerateFile(true)}
+                        >
+                          <Sparkles size={15} aria-hidden="true" />
+                          AI 生成文件
+                        </button>
+                      </div>
+                    </div>
+                  </section>
                   <section className="create-section">
                     <div className="section-title">
                       <h2>新建文件</h2><div className="agent-file-actions"><button className="editor-symbol" aria-label="Agent 生成文件" data-tip="用 Agent 生成新文件" onClick={()=>setGenerateFile(true)}><FilePlus2 aria-hidden="true" /></button><button className="text-button" onClick={()=>setTemplates(true)}>浏览模板 <ArrowRight size={15}/></button></div>
@@ -621,7 +787,7 @@ function Workspace({connection,onConnect,
                           onClick={() => setCreate(type)}
                         >
                           <FileIcon type={type} size={23} />
-                          <strong>新建{typeLabel[type]}</strong>
+                          <strong>{"新建" + typeLabel[type]}</strong>
                           <Plus size={16} aria-hidden="true" />
                         </button>
                       ))}
@@ -664,6 +830,16 @@ function Workspace({connection,onConnect,
                     )}
                   </div>
                   <div className="file-actions">
+                    {nav !== "trash" && !narrow && (
+                      <div className="file-shortcuts">
+                        <button type="button" className="icon-button" aria-label="团队成员" data-tip="团队成员" onClick={() => go("team")}>
+                          <Users size={17} />
+                        </button>
+                        <button type="button" className="icon-button" aria-label="回收站" data-tip="回收站" onClick={() => go("trash")}>
+                          <Trash2 size={17} />
+                        </button>
+                      </div>
+                    )}
                     {isEditor && nav !== "trash" && (
                       <>
                         <button
@@ -675,14 +851,25 @@ function Workspace({connection,onConnect,
                         </button>
                         <button
                           className="primary"
-                          onClick={() => setCreate("word")}
+                          title={type !== "all" && (documentTypes as readonly string[]).includes(type) ? `新建${typeLabel[type]}` : "新建文件"}
+                          onClick={() =>
+                            setCreate((documentTypes as readonly string[]).includes(type) ? (type as FileType) : "word")
+                          }
                         >
                           <Plus size={17} />
                           新建
-                          <ChevronDown size={13} />
                         </button>
                       </>
                     )}
+                    {nav === "trash" && display.length > 0 && (() => {
+                      const removable = display.filter((f) => f.owner_id === owner || canInvite);
+                      return removable.length > 0 && (
+                        <button className="secondary danger-outline" onClick={() => setEmptyTrash(removable)}>
+                          <Trash2 size={16} />
+                          清空回收站
+                        </button>
+                      );
+                    })()}
                   </div>
                 </div>
                 <div className="file-controls">
@@ -696,6 +883,7 @@ function Workspace({connection,onConnect,
                     ].map((t) => (
                       <button
                         key={t.id}
+                        aria-pressed={type === t.id}
                         className={type === t.id ? "active" : ""}
                         onClick={() => setType(t.id)}
                       >
@@ -748,12 +936,7 @@ function Workspace({connection,onConnect,
                               <span>
                                 <b>{f.name}</b>
                                 <small>
-                                  {
-                                    active.filter(
-                                      (child) => child.parent_id === f.id,
-                                    ).length
-                                  }{" "}
-                                  个文件
+                                  {active.filter(child => child.parent_id === f.id).length + " 个文件"}
                                 </small>
                               </span>
                             </button>
@@ -770,10 +953,33 @@ function Workspace({connection,onConnect,
                     </div>
                   )}
                 {busy && display.length === 0 ? (
-                  <div className="inline-loading">
-                    <Loader2 size={23} className="spin" />
-                    正在整理文件…
-                  </div>
+                  view === "grid" ? (
+                    <div className="file-grid skeleton-grid" role="status" aria-label="正在整理文件…">
+                      {Array.from({ length: 6 }, (_, i) => (
+                        <div className="skeleton-card" key={i} aria-hidden="true">
+                          <div className="skeleton-preview" />
+                          <div className="skeleton-info">
+                            <span className="skeleton-icon" />
+                            <div className="skeleton-lines">
+                              <span className="skeleton-line title" />
+                              <span className="skeleton-line meta" />
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="file-list skeleton-list" role="status" aria-label="正在整理文件…">
+                      {Array.from({ length: 5 }, (_, i) => (
+                        <div className="skeleton-row" key={i} aria-hidden="true">
+                          <span className="skeleton-icon" />
+                          <span className="skeleton-line title" />
+                          <span className="skeleton-line meta" />
+                          <span className="skeleton-line meta" />
+                        </div>
+                      ))}
+                    </div>
+                  )
                 ) : display.length ? (
                   <div className={view === "grid" ? "file-grid" : "file-list"}>
                     {view === "list" && (
@@ -811,9 +1017,10 @@ function Workspace({connection,onConnect,
                               <h3>{f.name}</h3>
                               {view === "grid" && (
                                 <p>
-                                  {labels[f.mode||"collab"]}
+                                  {f.favorite && <Star className="compact-star" aria-hidden="true" size={12} fill="currentColor" />}
+                                  <span>{labels[f.mode||"collab"]}</span>
                                   <i />
-                                  更新于{when(f.updated_at)}
+                                  <span className="file-updated">{"更新于" + when(f.updated_at)}</span>
                                 </p>
                               )}
                             </div>
@@ -831,23 +1038,39 @@ function Workspace({connection,onConnect,
                         )}
                         <div className="file-tools">
                           {!f.deleted && <button
+                            type="button"
                             className={`favorite-toggle ${f.favorite ? "on" : ""}`}
                             aria-label={f.favorite ? "取消收藏" : "收藏文件"}
-                            onClick={() =>
-                              perform(
-                                () => isPersonal(f.id)?readFile(owner,f.id).then(()=>changeFile(owner,f.id,{favorite:!f.favorite})):post(`/files/${f.id}/favorite`),
-                                f.favorite ? "已取消收藏" : "已添加到收藏",
-                              )
-                            }
+                            data-tip={f.favorite ? "取消收藏" : "收藏文件"}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleAction("favorite", f);
+                            }}
                           >
                             <Star
                               size={15}
                               fill={f.favorite ? "currentColor" : "none"}
                             />
                           </button>}
+                          {!f.deleted && !isPersonal(f.id) && f.type !== "folder" && (nav === "shared" ? f.permission === "edit" : isEditor) && (
+                            <button
+                              type="button"
+                              className="icon-button share-quick"
+                              aria-label={`分享 ${f.name}`}
+                              data-tip="分享与协作"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setShare(f);
+                              }}
+                            >
+                              <Users size={15} />
+                            </button>
+                          )}
                           <button
+                            type="button"
                             className="icon-button"
                             aria-label={`管理 ${f.name}`}
+                            data-tip="更多操作"
                             onClick={(e) => openMenu(e, f)}
                               aria-haspopup="menu"
                           >
@@ -874,7 +1097,7 @@ function Workspace({connection,onConnect,
                       query
                         ? "试试其他关键词，或切换文件类型。"
                         : nav === "favorites"
-                          ? "点击文件上的星标即可收藏。"
+                          ? "在文件菜单中选择「收藏文件」，即可在这里找到它。"
                           : nav === "shared"
                             ? ""
                             : "可在上方新建或导入文件。"
@@ -898,7 +1121,7 @@ function Workspace({connection,onConnect,
               </section>
               <footer className="workspace-footer">
                 <input ref={backupInput} hidden type="file" accept=".togedoc" aria-label="选择本机备份" onChange={async e=>{
-                  const input=e.target, item=input.files?.[0];if(!item)return;input.value="";
+                  const input=e.target, item=input.files?.[0];if(!item || !team)return;input.value="";
                   try{const f=await importBackup(owner,team.id,item,folder);await load();navigate("/file/"+f.id);}catch(e){notify((e as Error).message,true);}
                 }}/>
                 <button onClick={()=>backupInput.current?.click()}><Upload size={14}/>导入本机备份</button>
@@ -927,7 +1150,7 @@ function Workspace({connection,onConnect,
       })()}
       {purge && (
         <Modal title="永久删除文件" subtitle={`确定永久删除「${purge.name}」？其历史版本、评论和分享链接也将被移除，删除后无法从回收站恢复。`}
-          onClose={() => { if (!purging) setPurge(null); }}>
+          dismissible={!purging} onClose={() => setPurge(null)}>
           <div className="modal-actions">
             <button className="secondary" disabled={purging} autoFocus onClick={() => setPurge(null)}>取消</button>
             <button className="purge-confirm" disabled={purging} onClick={async () => {
@@ -941,9 +1164,43 @@ function Workspace({connection,onConnect,
           </div>
         </Modal>
       )}
-      {generateFile && <GenerateFile owner={owner} team={team.id} parent={folder} canCollaborate={isEditor}
+      {emptyTrash && (
+        <Modal title="清空回收站" subtitle={`将永久删除回收站中的 ${emptyTrash.length} 个项目，包括历史版本、评论和分享链接，此操作无法撤销。`}
+          dismissible={!purging} onClose={() => setEmptyTrash(null)}>
+          <div className="trash-preview">
+            {emptyTrash.slice(0, 5).map((f) => (
+              <div key={f.id}><FileIcon type={f.type} size={15} /><span>{f.name}</span></div>
+            ))}
+            {emptyTrash.length > 5 && <small>以及另外 {emptyTrash.length - 5} 个项目…</small>}
+          </div>
+          <div className="modal-actions">
+            <button className="secondary" disabled={purging} autoFocus onClick={() => setEmptyTrash(null)}>取消</button>
+            <button className="purge-confirm" disabled={purging} onClick={async () => {
+              setPurging(true);
+              let failed = 0, firstError = "";
+              // Folders last, so that files inside them are not orphaned by a partial failure.
+              const ordered = [...emptyTrash].sort((a, b) => Number(a.type === "folder") - Number(b.type === "folder"));
+              for (const f of ordered) {
+                try {
+                  if (isPersonal(f.id)) await purgeFile(owner, f.id);
+                  else await api("/files/" + f.id, { method: "DELETE" });
+                } catch (error) {
+                  failed++;
+                  firstError ||= (error as Error).message;
+                }
+              }
+              setPurging(false);
+              setEmptyTrash(null);
+              await load();
+              if (failed) notify(`${emptyTrash.length - failed} 个项目已删除，${failed} 个未能删除：${firstError}`, true);
+              else notify("回收站已清空");
+            }}>{purging ? "正在清空…" : "全部永久删除"}</button>
+          </div>
+        </Modal>
+      )}
+      {generateFile && team && <GenerateFile owner={owner} team={team.id} parent={folder} canCollaborate={isEditor}
         onClose={()=>setGenerateFile(false)} onCreated={(file,warning)=>{setGenerateFile(false);if(warning)notify(warning,true);navigate("/file/"+file.id);}}/>}
-      {create && (
+      {create && team && (
         <CreateModal
           type={create}
           setType={setCreate}
@@ -988,14 +1245,14 @@ function Workspace({connection,onConnect,
                   }
                 </b>
                 <span>
-                  {typeLabel[t]}模板 <ArrowUpRight size={14} />
+                  {typeLabel[t] + "模板"} <ArrowUpRight size={14} />
                 </span>
               </button>
             ))}
           </div>
         </Modal>
       )}
-      {upload && (
+      {upload && team && (
         <UploadModal
           office={session.office}
           teamId={team.id}
@@ -1009,7 +1266,7 @@ function Workspace({connection,onConnect,
           }}
         />
       )}
-      {share && (
+      {share && team && (
         <ShareModal
           file={share === "team" ? undefined : share}
           teamId={team.id}
@@ -1090,14 +1347,20 @@ function Workspace({connection,onConnect,
             <h3>{session.user.name}</h3>
             <p>{session.user.email}</p>
             <button className="secondary" onClick={()=>{setAccount(false);setProfileEdit(true);}}>编辑个人资料</button>
-            <CloudStorage session={session} />
+            <CloudStorage session={session} onOpenTrash={() => { setAccount(false); go("trash"); }} />
           </div>
           {session.user.demo && (
             <div className="info-note">
               当前是独立的本地体验空间。创建正式账号后，会保留这里的全部文件。
             </div>
           )}
-          <ThemePicker />
+          <div className="account-prefs-row">
+            <ThemePicker />
+            <div className="account-lang-box">
+              <span>语言</span>
+              <LanguageSwitcher />
+            </div>
+          </div>
           <div className="account-actions">
             <button className="secondary" onClick={() => { setAccount(false); setAgentSettings(true); }}><Settings2 size={16} />Agent 模型设置</button>
             <button
@@ -1163,7 +1426,9 @@ function Workspace({connection,onConnect,
             </p>
             <h3>Office 文件支持</h3>
             <p>
-              可导入 Word、Excel 和 PowerPoint 文件，编辑常用内容并导出。复杂版式、宏和动画可能无法完整保留，导入前请备份原件。
+              {session.office
+                ? "完整 Office 服务已配置，新建和上传的 Office 文件会使用 ONLYOFFICE。"
+                : "当前使用基础编辑器：Word 支持常见文本格式、表格和图片，表格支持多个工作表、单元格样式和常用公式，演示支持文字、图片和演讲备注。导入时仅提取基础内容，原文件会完整保留。配置 ONLYOFFICE 后可启用完整 Office 编辑。"}
             </p>
             <h3>保存与同步</h3>
             <p>本地文档保存在当前账号的浏览器中。在编辑器中可以保存到本机或上传一份云端副本。清理浏览器数据前，可在文件右键菜单导出本机备份。</p>
@@ -1185,6 +1450,14 @@ function Workspace({connection,onConnect,
     if (action === "purge") setPurge(f);
     if (action === "rename") setRename(f);
     if (action === "move") setMove(f);
+    if (action === "favorite") {
+      void perform(
+        () => isPersonal(f.id)
+          ? readFile(owner,f.id).then(() => changeFile(owner,f.id,{favorite:!f.favorite}))
+          : post("/files/" + f.id + "/favorite"),
+        f.favorite ? "已取消收藏" : "已添加到收藏",
+      );
+    }
     if (action === "share") setShare(f);
     if(action==="backup")void exportBackup(owner,f.id).catch(e=>notify(e.message,true));
     if (action === "download") {
@@ -1217,10 +1490,11 @@ function fileActions(file: FileItem, edit: boolean, canPurge: boolean) {
     { id: "rename", label: "重命名", icon: Pencil },
     ...(!isPersonal(file.id) && file.type !== "folder" ? [{ id: "share", label: "分享与协作", icon: Users }] : []),
     { id: "move", label: "移动到", icon: FolderInput },
+    ...(file.type !== "folder" ? [{ id:"favorite", label:file.favorite ? "取消收藏" : "收藏文件", icon:Star }] : []),
     ...(!isPersonal(file.id) && file.type !== "folder" ? [{ id: "duplicate", label: "创建副本", icon: Copy }] : []),
     ...(file.type !== "folder" ? [{id:"download",label:"下载文件",icon:Download}] : []),
     { id: "trash", label: "移至回收站", icon: Trash2, danger: true },
-  ].filter(item => edit || ["open","download"].includes(item.id));
+  ].filter(item => edit || ["open","download","favorite"].includes(item.id));
 }
 
 function NameModal({
@@ -1240,7 +1514,7 @@ function NameModal({
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   return (
-    <Modal title={title} onClose={onClose}>
+    <Modal title={title} dismissible={!busy} onClose={onClose}>
       <form
         className="form"
         onSubmit={async (e) => {
@@ -1296,6 +1570,7 @@ function CreateModal({template,canCollaborate,
   return (
     <Modal
       title="新建文件"
+      dismissible={!busy}
       onClose={onClose}
     >
       <form
@@ -1349,6 +1624,9 @@ function CreateModal({template,canCollaborate,
   );
 }
 
+const UPLOAD_LIMIT = 25 * 1024 * 1024;
+const UPLOAD_TYPES = /\.(docx|xlsx|xls|csv|pptx|txt|md|json|py)$/i;
+
 function UploadModal({
   office,
   teamId,
@@ -1367,15 +1645,32 @@ function UploadModal({
     [error, setError] = useState(""),
     [drag, setDrag] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  // Reject unsupported or oversized files right away instead of after a long upload.
+  function choose(file?: File | null) {
+    if (!file) return;
+    if (!UPLOAD_TYPES.test(file.name)) {
+      setSelected(null);
+      setError("不支持此文件格式，请选择 DOCX、XLSX、XLS、CSV、PPTX、TXT、MD、PY 或 JSON 文件。");
+    } else if (file.size > UPLOAD_LIMIT) {
+      setSelected(null);
+      setError(`文件大小为 ${formatSize(file.size)}，超过 25 MB 的上限。`);
+    } else if (file.size === 0) {
+      setSelected(null);
+      setError("所选文件是空文件。");
+    } else {
+      setSelected(file);
+      setError("");
+    }
+  }
   async function submit() {
-    if (!selected) return;
+    if (!selected || busy) return;
     setBusy(true);
     setError("");
     try {
       const form = new FormData();
-      form.set("file", selected);
       form.set("teamId", teamId);
       if (parentId) form.set("parentId", parentId);
+      form.set("file", selected);
       await onDone(await api("/upload", { method: "POST", body: form }));
     } catch (e) {
       setError((e as Error).message);
@@ -1385,10 +1680,13 @@ function UploadModal({
   return (
     <Modal
       title="上传文件"
+      dismissible={!busy}
       onClose={onClose}
     >
       <button
+        type="button"
         className={`upload-zone ${drag ? "dragging" : ""}`}
+        disabled={busy}
         onDragOver={(e) => {
           e.preventDefault();
           setDrag(true);
@@ -1397,14 +1695,14 @@ function UploadModal({
         onDrop={(e) => {
           e.preventDefault();
           setDrag(false);
-          setSelected(e.dataTransfer.files[0]);
+          choose(e.dataTransfer.files[0]);
         }}
         onClick={() => input.current?.click()}
       >
         <span>
           <Upload size={27} />
         </span>
-        <b>{selected ? selected.name : "点击选择，或将文件拖到这里"}</b>
+        <b>{selected ? `${selected.name} · ${formatSize(selected.size)}` : "点击选择，或将文件拖到这里"}</b>
         <small>
           DOCX、XLSX、XLS、CSV、PPTX、TXT、MD、Python (.py)、导图或白板 JSON · 最大 25 MB
         </small>
@@ -1414,7 +1712,7 @@ function UploadModal({
         ref={input}
         type="file"
         accept=".docx,.xlsx,.xls,.csv,.pptx,.txt,.md,.json,.py"
-        onChange={(e) => setSelected(e.target.files?.[0] || null)}
+        onChange={(e) => { choose(e.target.files?.[0]); e.target.value = ""; }}
       />
       {!office && (
         <div className="info-note">
@@ -1446,7 +1744,9 @@ function TeamPage({
   notify: Notify;
   onInvite: () => void;
 }) {
-  const [members, setMembers] = useState<any[]>([]);
+  const [members, setMembers] = useState<any[]>([]),
+    [removing, setRemoving] = useState<any | null>(null),
+    [removeBusy, setRemoveBusy] = useState(false);
   const admin = ["owner", "admin"].includes(team.role);
   const load = useCallback(
     () =>
@@ -1541,17 +1841,7 @@ function TeamPage({
               {admin && m.role !== "owner" && (
                 <button
                   className="text-button danger"
-                  onClick={async () => {
-                    try {
-                      await api(`/teams/${team.id}/members/${m.id}`, {
-                        method: "DELETE",
-                      });
-                      await load();
-                      notify("成员已移出团队");
-                    } catch (e) {
-                      notify((e as Error).message, true);
-                    }
-                  }}
+                  onClick={() => setRemoving(m)}
                 >
                   移除
                 </button>
@@ -1564,6 +1854,75 @@ function TeamPage({
         <ShieldCheck size={17} />
         团队文件仅对成员和获得分享权限的人开放。
       </div>
+      {removing && (
+        <Modal
+          title="移出团队成员"
+          subtitle={`确定将「${removing.name}」移出「${team.name}」？对方将立即失去团队文件的访问权限，已打开的协作连接也会被关闭。`}
+          dismissible={!removeBusy}
+          onClose={() => setRemoving(null)}
+        >
+          <div className="modal-actions">
+            <button className="secondary" autoFocus disabled={removeBusy} onClick={() => setRemoving(null)}>取消</button>
+            <button className="purge-confirm" disabled={removeBusy} onClick={async () => {
+              setRemoveBusy(true);
+              try {
+                await api(`/teams/${team.id}/members/${removing.id}`, { method: "DELETE" });
+                setRemoving(null);
+                await load();
+                notify("成员已移出团队");
+              } catch (e) {
+                notify((e as Error).message, true);
+              } finally {
+                setRemoveBusy(false);
+              }
+            }}>{removeBusy ? "正在移除…" : "移出成员"}</button>
+          </div>
+        </Modal>
+      )}
     </section>
   );
+}
+
+function WorkspaceOptions({ onHelp, onTemplates }: { onHelp: () => void; onTemplates: () => void }) {
+  const [open, setOpen] = useState(false);
+  const group = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const closeIfOutside = (e: Event) => {
+      if (e.target instanceof Node && !group.current?.contains(e.target)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || group.current?.querySelector(".lang-menu")) return;
+      setOpen(false);
+      trigger.current?.focus();
+    };
+    document.addEventListener("pointerdown", closeIfOutside);
+    document.addEventListener("focusin", closeIfOutside);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", closeIfOutside);
+      document.removeEventListener("focusin", closeIfOutside);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  function choose(fn?: () => void) {
+    setOpen(false);
+    trigger.current?.focus();
+    fn?.();
+  }
+  return <div className="workspace-options" ref={group}>
+    <button type="button" ref={trigger} className="icon-button"
+      aria-controls="workspace-options" aria-expanded={open} aria-label="更多操作" data-tip="更多操作"
+      onClick={() => setOpen(v => !v)}><MoreHorizontal size={19} /></button>
+    <div id="workspace-options" className="workspace-options-panel" hidden={!open} role="group" aria-label="更多操作">
+      <div className="workspace-language"><span>语言</span><LanguageSwitcher /></div>
+      <button type="button" onClick={() => choose(onTemplates)}><LayoutTemplate size={16} />模板中心</button>
+      <DesktopDownload onStart={() => choose()} />
+      <button type="button" onClick={() => choose(() => window.open("/admin/", "_blank", "noopener,noreferrer"))}>
+        <Building2 size={16} />组织控制台
+      </button>
+      <button type="button" onClick={() => choose(onHelp)}><HelpCircle size={16} />使用帮助</button>
+    </div>
+  </div>;
 }

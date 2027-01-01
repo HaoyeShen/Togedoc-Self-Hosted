@@ -1,5 +1,6 @@
 """GitHub OAuth for the website and the desktop client's browser handoff."""
 import asyncio
+from .keys import SESSION_CLAIMS_KEY
 import base64
 import hashlib
 import json
@@ -342,7 +343,7 @@ class GitHubLogin:
         return self.finish(user,flow['desktop'],flow['dest'],email_proof=receipt)
 
     def require_verified_email(self,request,user,email):
-        key=request['session_claims'].get('email_proof')
+        key=request[SESSION_CLAIMS_KEY].get('email_proof')
         proof=self.email_proofs.get(key)
         if (not proof or proof['expires']<=time.monotonic() or proof['user']!=user['id']
                 or proof['github']!=user.get('github_id')):

@@ -50,7 +50,7 @@ export function renderSlideObjects(layer, slide, renderControl) {
       const value = (object.text ?? '').split('\n');
       const text = value.map((line, i) => (object.listStyle === 'number' ? i + 1 + '. ' : object.listStyle === 'bullet' ? '• ' : '') + line).join('\n');
       node.prepend(document.createTextNode(text));
-      node.style.color = validColor(object.color, '#2f513b');
+      node.style.color = validColor(object.color, '#173573');
       node.style.fontSize = (object.size / 9.6) + 'cqw';
       node.style.fontFamily = object.font || 'var(--slide-font)';
       node.style.fontWeight = object.bold ? '700' : '';
@@ -98,15 +98,17 @@ export function renderSlideObjects(layer, slide, renderControl) {
       }
       node.append(caption);
     } else if (object.type === 'picture') {
-      const img = el('img', 'slide-object-picture');
-      img.alt = object.name || '';
-      img.src = object.data;
-      node.append(img);
+      if (embeddedImage(object.data)) {
+        const img = el('img', 'slide-object-picture');
+        img.alt = object.name || '';
+        img.src = object.data;
+        node.append(img);
+      }
     } else if (object.type === 'video' || object.type === 'audio') {
       if (renderControl) {
         node.classList.add('slide-media-label');
         node.textContent = (object.type === 'video' ? '▶ ' : '♫ ') + label;
-      } else {
+      } else if (typeof object.data === 'string' && /^data:(?:audio|video)\/(?:mp4|mpeg|wav|webm|ogg);base64,[a-z0-9+/=]+$/i.test(object.data)) {
         const media = el(object.type, 'slide-object-media');
         media.controls = true;
         media.preload = 'metadata';
@@ -122,8 +124,8 @@ export function renderSlideObjects(layer, slide, renderControl) {
       const [tag, attributes] = geometry[object.type] ?? geometry.rect;
       const shape = document.createElementNS(ns, tag);
       for (const [key, value] of Object.entries(attributes)) shape.setAttribute(key, String(value));
-      shape.setAttribute('fill', validColor(object.fill, '#93b59a'));
-      shape.setAttribute('stroke', validColor(object.line, '#527158'));
+      shape.setAttribute('fill', validColor(object.fill, '#95baff'));
+      shape.setAttribute('stroke', validColor(object.line, '#355fa9'));
       shape.setAttribute('stroke-width', '1.4');
       shape.setAttribute('vector-effect', 'non-scaling-stroke');
       svg.append(shape);
@@ -150,12 +152,12 @@ function drawDiagram(node, object) {
   const center = box => [(box.x + box.w / 2) * 3, box.y + box.h / 2];
   for (const [from, to] of links) {
     const [x1, y1] = center(parts[from]), [x2, y2] = center(parts[to]);
-    make('line', { x1, y1, x2, y2, stroke: validColor(object.line, '#648574'), 'stroke-width': 1.5 });
+    make('line', { x1, y1, x2, y2, stroke: validColor(object.line, '#628ad2'), 'stroke-width': 1.5 });
   }
   for (const part of parts) {
     const [x, y] = center(part);
-    make('rect', { x: part.x * 3, y: part.y, width: part.w * 3, height: part.h, rx: 5, fill: validColor(object.fill, '#93b59a') });
-    make('text', { x, y, 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: '#243d2d', 'font-size': Math.min(10, part.h * .72, part.w * 2.8 / Math.max(4, part.label.length)) }, part.label);
+    make('rect', { x: part.x * 3, y: part.y, width: part.w * 3, height: part.h, rx: 5, fill: validColor(object.fill, '#95baff') });
+    make('text', { x, y, 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: '#193461', 'font-size': Math.min(10, part.h * .72, part.w * 2.8 / Math.max(4, part.label.length)) }, part.label);
   }
   node.append(svg);
 }

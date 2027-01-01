@@ -20,21 +20,33 @@ button.nav-switch:focus-visible { outline: 2px solid var(--palette-link); outlin
   .nav-switch::after { content: none; }
 }
 
-/* One selection marker travels between the two editing modes. */
+/* Segmented pill switcher with a gliding indicator between the two editing modes. */
 .mode-options {
-  --mode-size: 36px;
-  display: inline-flex; align-items: center; gap: 4px; position: relative; isolation: isolate;
+  display: inline-grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center;
+  gap: 2px; padding: 3px; position: relative; isolation: isolate;
+  border-radius: 9px; background: var(--palette-canvas); border: 1px solid var(--palette-border);
 }
 .mode-options::before {
-  content: ""; position: absolute; z-index: -1; inset-inline-start: 0; inset-block: 0;
-  width: var(--mode-size); border-radius: 7px; background: var(--palette-selected); pointer-events: none;
+  content: ""; position: absolute; z-index: -1; inset-block: 3px; inset-inline-start: 3px;
+  width: calc(50% - 4px); border-radius: 6px; background: var(--palette-surface);
+  box-shadow: 0 1px 3px rgb(15 23 42 / .08), 0 0 0 1px var(--palette-border);
+  pointer-events: none;
 }
 .mode-options:has(> :last-child[aria-pressed=true])::before {
-  transform: translateX(calc(var(--mode-size) + 4px));
+  transform: translateX(calc(100% + 2px));
 }
-[data-theme] .mode-options button.editor-symbol { width: var(--mode-size); }
-[data-theme] .mode-options button.editor-symbol[aria-pressed=true] { background: transparent; color: var(--palette-link); }
-@media (pointer: coarse) { .mode-options { --mode-size: 44px; } }
+[data-theme] .mode-options button.mode-pill {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 28px; min-height: 28px; padding: 0 11px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--palette-secondary); font-size: 12.5px; font-weight: 550;
+  white-space: nowrap; cursor: pointer;
+}
+[data-theme] .mode-options button.mode-pill svg { width: 14px; height: 14px; flex: none; }
+[data-theme] .mode-options button.mode-pill:hover { color: var(--palette-ink); background: transparent; }
+[data-theme] .mode-options button.mode-pill[aria-pressed=true] { background: transparent; color: var(--palette-link); font-weight: 620; }
+@media (max-width: 600px) {
+  [data-theme] .mode-options button.mode-pill { padding: 0 9px; font-size: 12px; gap: 4px; }
+}
 
 @media (prefers-reduced-motion: no-preference) {
   :root {
@@ -57,7 +69,19 @@ button.nav-switch:focus-visible { outline: 2px solid var(--palette-link); outlin
   :is(.file-menu,.togedoc-edit-menu,.office-context-menu,.sheet-context-menu,#togedoc-button-hint) {
     animation: workspace-fade var(--motion-fast) ease-out;
   }
-  :is(.team-dropdown,.toast,dialog[open],.doc-agent) {
+  @keyframes modal-pop {
+    from { opacity: 0; translate: 0 8px; scale: .98; }
+    to { opacity: 1; translate: 0 0; scale: 1; }
+  }
+  @keyframes dropdown-open {
+    from { opacity: 0; translate: 0 -4px; scale: .97; }
+    to { opacity: 1; translate: 0 0; scale: 1; }
+  }
+  .modal-backdrop { animation: workspace-fade var(--motion-fast) ease-out; }
+  .modal { animation: modal-pop var(--motion-panel) var(--motion-ease); }
+  .team-dropdown { transform-origin: top left; animation: dropdown-open var(--motion-fast) var(--motion-ease); }
+  .export-wrap .file-menu { transform-origin: top right; animation: dropdown-open var(--motion-fast) var(--motion-ease); }
+  :is(.toast,dialog[open],.doc-agent) {
     animation: workspace-appear var(--motion-panel) var(--motion-ease);
   }
   dialog[open]::backdrop, .sidebar-scrim { animation: workspace-fade var(--motion-fast) ease-out; }

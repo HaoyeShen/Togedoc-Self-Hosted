@@ -1,14 +1,14 @@
 import { colIndex, colName } from '../formula.mjs';
-import { emptySheet, limits, numberFormats, sheetName, sheetsOf, workbook } from '../model.mjs';
+import { emptySheet, limits, numberFormats, sheetName, sheetsOf, workbook, validColor } from '../model.mjs';
 import { allowedCellValue, cellRange, listRule, rangeAddress, sheetCell as keyOf, sheetValue, shownRow } from '../sheet-tools.mjs';
-import { action, editDialog, el, field, iconAction, iconSelect, selectField, toolGroup, toolPages } from './ui.mjs';
+import { action, editDialog, el, field, iconAction, iconColor, iconSelect, selectField, toolGroup, toolPages } from './ui.mjs';
 import { sheetChartEditor } from './sheet-charts.mjs';
 
 const rowPage = 30;
 const columnPage = 12;
 const sortText = new Intl.Collator('zh-CN', { numeric: true });
 
-export function sheetEditor(host, file, save, toast) {
+export function sheetEditor(host, file, save, toast, context) {
   let sheets = sheetsOf(file.content);
   let index = 0;
   let row = 0;
@@ -16,6 +16,7 @@ export function sheetEditor(host, file, save, toast) {
   let top = 0;
   let left = 0;
   let gridInputs = new Map();
+  let showFormulas = false;
   let history = [structuredClone(file.content)];
   let historyIndex = 0;
   const formatters = new Map(Object.entries(numberFormats).map(([code, value]) => [code, new Intl.NumberFormat('zh-CN', value.options)]));
@@ -37,7 +38,48 @@ export function sheetEditor(host, file, save, toast) {
   const format = iconSelect('percent', '单元格数字格式',
     [['', '常规'], ...Object.entries(numberFormats).map(([id, spec]) => [id, spec.label])], '');
   const stats = iconSelect('sigma', '插入统计公式',
-    [['', '选择统计公式'], ['SUM', '求和'], ['AVERAGE', '平均值'], ['MIN', '最小值'], ['MAX', '最大值'], ['COUNT', '数字计数']], '');
+    [['', '选择统计公式'], ['SUM', '求和'], ['AVERAGE', '平均值'], ['MEDIAN', '中位数'], ['MIN', '最小值'], ['MAX', '最大值'], ['COUNT', '数字计数']], '');
+
+  function updateCellStyle(patch) {
+    finishCellEdit();
+    const sheet = current();
+    sheet.styles ??= {};
+    const key = keyOf(row, column);
+    const next = { ...(sheet.styles[key] || {}), ...patch };
+    for (const [k, v] of Object.entries(next)) {
+      if (v === false || v === '' || v === null || v === undefined) delete next[k];
+    }
+    if (Object.keys(next).length) sheet.styles[key] = next;
+    else delete sheet.styles[key];
+    store();
+    renderGrid();
+  }
+
+  const boldBtn = iconAction('bold', '单元格加粗', () => {
+    const key = keyOf(row, column);
+    updateCellStyle({ bold: !current().styles?.[key]?.bold });
+  });
+  const italicBtn = iconAction('italic', '单元格斜体', () => {
+    const key = keyOf(row, column);
+    updateCellStyle({ italic: !current().styles?.[key]?.italic });
+  });
+  const textColor = iconColor('text', '单元格文字颜色', '#0f172a');
+  textColor.input.addEventListener('input', () => updateCellStyle({ color: textColor.input.value }));
+  const fillColor = iconColor('palette', '单元格填充色', '#eff6ff');
+  fillColor.input.addEventListener('input', () => updateCellStyle({ background: fillColor.input.value }));
+  const cellAlign = iconSelect('align', '单元格对齐', [['left', '左对齐'], ['center', '居中'], ['right', '右对齐']], 'left');
+  cellAlign.input.addEventListener('change', () => updateCellStyle({ align: cellAlign.input.value }));
+  const clearStyleBtn = iconAction('erase', '清除单元格样式', () => {
+    finishCellEdit();
+    const sheet = current();
+    const key = keyOf(row, column);
+    if (sheet.styles?.[key]) {
+      delete sheet.styles[key];
+      store();
+      renderGrid();
+    }
+  });
+
   function syncHistory() {
     undo.disabled = historyIndex < 1;
     redo.disabled = historyIndex >= history.length - 1;
@@ -125,19 +167,85 @@ export function sheetEditor(host, file, save, toast) {
     renderGrid();
   });
   const freeze = iconAction('pin', '冻结窗格', freezePanes);
+  const quickFreezeRow = iconAction('heading', '一键冻结首行', () => {
+    const sheet = current();
+    const isFrozen = (sheet.freeze?.rows ?? 0) === 1;
+    sheet.freeze = { rows: isFrozen ? 0 : 1, columns: sheet.freeze?.columns ?? 0 };
+    store();
+    renderGrid();
+    toast(isFrozen ? '已取消首行冻结。' : '已冻结第 1 行。');
+  });
+  const findReplaceBtn = iconAction('search', '查找与替换', findReplaceCells);
+  const showFormulasBtn = iconAction('sigma', '显示公式', () => {
+    showFormulas = !showFormulas;
+    showFormulasBtn.setAttribute('aria-pressed', String(showFormulas));
+    refreshValues();
+  });
+  showFormulasBtn.setAttribute('aria-pressed', 'false');
+  const exportCsvBtn = iconAction('notes', '导出 CSV (.csv)', exportCsv);
   const note = iconAction('comment', '编辑单元格批注', editNote);
   const choose = iconAction('down', '从下拉列表填入', chooseValue);
   const charts = sheetChartEditor(host, current, usedRange, store);
   toolPages(tools, [
-    ['常用与公式', 'sigma', toolGroup(undo, redo), toolGroup(clear, stats.control, format.control)],
+    ['常用与公式', 'sigma', toolGroup(undo, redo), toolGroup(clear, stats.control, showFormulasBtn, format.control, findReplaceBtn)],
+    ['单元格样式', 'bold', toolGroup(boldBtn, italicBtn, cellAlign.control), toolGroup(textColor.control, fillColor.control, clearStyleBtn)],
     ['排序与筛选', 'filter', toolGroup(iconAction('sort', '排序数据', () => arrange(false)), filterButton, clearFilter)],
     ['数据验证与批注', 'rule', toolGroup(iconAction('rule', '设置下拉列表验证', editValidation), choose, note)],
-    ['工作表与视图', 'table', toolGroup(addRows, addColumns, freeze),
+    ['工作表与视图', 'table', toolGroup(addRows, addColumns, quickFreezeRow, freeze, exportCsvBtn),
       toolGroup(rowPrevious, rowNext, columnPrevious, columnNext, range)],
     ['图表', 'chart', charts.controls],
   ], name);
   bar.append(address, el('span', 'sheet-fx', 'ƒx'), formula);
   host.append(tools, bar, scroller, charts.panel, tabs);
+
+  function findReplaceCells() {
+    finishCellEdit();
+    const query = field('input', '查找内容', '');
+    const replacement = field('input', '替换为', '');
+    editDialog(host, '表格查找与替换', [['查找内容', query], ['替换为', replacement]], () => {
+      const q = query.value;
+      if (!q) return '请输入查找内容。';
+      const sheet = current();
+      let count = 0;
+      for (const [key, val] of Object.entries(sheet.cells)) {
+        if (typeof val === 'string' && val.includes(q)) {
+          sheet.cells[key] = val.split(q).join(replacement.value);
+          count++;
+        }
+      }
+      if (!count) return '未找到匹配的单元格。';
+      store();
+      refreshValues();
+      toast(`已替换 ${count} 个单元格。`);
+    }, '全部替换');
+  }
+
+  function exportCsv() {
+    finishCellEdit();
+    const sheet = current();
+    const used = cellRange(usedRange(), sheet.rows, sheet.columns) || { top: 0, left: 0, bottom: 0, right: 0 };
+    const lines = [];
+    for (let r = 0; r <= used.bottom; r++) {
+      const vals = [];
+      for (let c = 0; c <= used.right; c++) {
+        const v = String(display(keyOf(r, c)) ?? '');
+        vals.push(/[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v);
+      }
+      lines.push(vals.join(','));
+    }
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const filename = (sheet.name || 'sheet') + '.csv';
+    if (context?.saveLocal) {
+      void blob.arrayBuffer().then(bytes => context.saveLocal(filename,bytes,blob.type)).catch(()=>toast('文件导出失败。'));
+      return;
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    toast('已导出 CSV 文件。');
+  }
 
   function usedRange() {
     let bottom = row, right = column;
@@ -176,7 +284,7 @@ export function sheetEditor(host, file, save, toast) {
       } else {
         const start = selected.top + Number(heading.checked);
         const orderRows = Array.from({ length: Math.max(0, selected.bottom - start + 1) }, (_, i) => start + i);
-        const maps = ['cells', 'numberFormats', 'kinds', 'notes'];
+        const maps = ['cells', 'numberFormats', 'kinds', 'notes', 'styles'];
         const records = orderRows.map(y => {
           const parts = [];
           for (let c = selected.left; c <= selected.right; c++) {
@@ -268,6 +376,7 @@ export function sheetEditor(host, file, save, toast) {
     const rule = listRule(current(), row, column);
     if (!rule) return;
     const choice = selectField('列表选项', rule.options.map(value => [value, value]), current().cells[key] ?? rule.options[0]);
+    for (const option of choice.options) option.dataset.i18nSkip = '';
     if (choice.selectedIndex === -1) choice.selectedIndex = 0;
     editDialog(host, key + ' 下拉列表', [['列表选项', choice]], () => {
       if (setValue(key, choice.value)) store();
@@ -279,7 +388,7 @@ export function sheetEditor(host, file, save, toast) {
     const add = iconAction('sheet-plus', '新建工作表', () => {
       if (sheets.length >= limits.sheets) return;
       const existing = new Set(sheets.map(sheet => sheet.name));
-      let number = 1;
+      let number = sheets.length + 1;
       while (existing.has('工作表 ' + number)) number++;
       sheets.push(emptySheet('工作表 ' + number));
       store();
@@ -287,10 +396,13 @@ export function sheetEditor(host, file, save, toast) {
     });
     add.disabled = sheets.length >= limits.sheets;
     const remove = iconAction('remove', '删除工作表', () => {
-      if (sheets.length < 2 || !confirm('删除工作表「' + current().name + '」？')) return;
-      sheets.splice(index, 1);
-      store();
-      selectSheet(Math.max(0, index - 1));
+      if (sheets.length < 2) return;
+      editDialog(host, '删除工作表「' + current().name + '」？', [], () => {
+        if (sheets.length < 2) return;
+        sheets.splice(index, 1);
+        store();
+        selectSheet(Math.max(0, index - 1));
+      }, '删除');
     });
     remove.disabled = sheets.length < 2;
     const duplicate = iconAction('copy', '复制当前工作表', () => {
@@ -307,11 +419,12 @@ export function sheetEditor(host, file, save, toast) {
       selectSheet(index + 1);
     });
     duplicate.disabled = add.disabled;
+    const dims = el('span', 'office-muted sheet-dims', `${current().rows} 行 × ${current().columns} 列`);
     tabs.replaceChildren(...sheets.map((sheet, id) => {
       const tab = action(sheet.name || '工作表 ' + (id + 1), () => selectSheet(id), 'sheet-tab');
       tab.setAttribute('aria-pressed', String(index === id));
       return tab;
-    }), toolGroup(add, duplicate, remove));
+    }), toolGroup(add, duplicate, remove), dims);
   }
 
   function selectSheet(next) {
@@ -347,6 +460,12 @@ export function sheetEditor(host, file, save, toast) {
     address.value = key;
     formula.value = current().cells[key] ?? '';
     format.input.value = current().numberFormats?.[key] || '';
+    const st = current().styles?.[key] || {};
+    boldBtn.setAttribute('aria-pressed', String(Boolean(st.bold)));
+    italicBtn.setAttribute('aria-pressed', String(Boolean(st.italic)));
+    textColor.sync(validColor(st.color, '#0f172a'));
+    fillColor.sync(validColor(st.background, '#eff6ff'));
+    cellAlign.input.value = st.align || 'left';
     choose.disabled = !listRule(current(), row, column);
     note.setAttribute('aria-pressed', String(Boolean(current().notes?.[key])));
     for (const [id, input] of gridInputs) input.classList.toggle('selected', key === id);
@@ -372,6 +491,7 @@ export function sheetEditor(host, file, save, toast) {
 
   function display(key) {
     const sheet = current();
+    if (showFormulas && String(sheet.cells[key] ?? '').startsWith('=')) return sheet.cells[key];
     if (sheet.kinds?.[key] === 's') return sheet.cells[key] ?? '';
     const value = sheetValue(sheet, key);
     const formatter = formatters.get(sheet.numberFormats?.[key]);
@@ -406,6 +526,18 @@ export function sheetEditor(host, file, save, toast) {
     renderGrid();
     gridInputs.get(keyOf(row, column))?.focus();
   }
+
+  scroller.addEventListener('togedoc:edit-actions', event => {
+    if (gridInputs.get(keyOf(row, column)) !== event.target) return;
+    const items = event.detail.items;
+    if (listRule(current(), row, column))
+      items.push({ label:'从列表选择', icon:'list', section:4, run:chooseValue });
+    items.push(
+      { label:'编辑单元格批注', icon:'note', section:4, run:editNote },
+      { label:'设置下拉列表验证', icon:'list', section:4, run:editValidation },
+      { label:'清空单元格', icon:'erase', section:5, danger:true, run:()=>clear.click() },
+    );
+  });
 
   function renderGrid() {
     const sheet = current();
@@ -447,6 +579,7 @@ export function sheetEditor(host, file, save, toast) {
       for (const c of displayedColumns) {
         const key = keyOf(r, c);
         const cell = el('td');
+        cell.dataset.cell = key;
         sticky(cell, r, c);
         if (sheet.notes?.[key]) {
           cell.classList.add('sheet-cell-note');
@@ -480,6 +613,14 @@ export function sheetEditor(host, file, save, toast) {
             event.preventDefault();
             input.blur();
             navigate(r + (event.shiftKey ? -1 : 1), c, true);
+          } else if (event.key === 'Tab') {
+            event.preventDefault();
+            input.blur();
+            navigate(r, c + (event.shiftKey ? -1 : 1), true);
+          } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            input.blur();
+            navigate(r + (event.key === 'ArrowDown' ? 1 : -1), c, true);
           }
           if (event.key === 'Escape') {
             input.value = current().cells[key] ?? '';
@@ -499,9 +640,12 @@ export function sheetEditor(host, file, save, toast) {
     columnPrevious.disabled = left === 0;
     columnNext.disabled = endColumn >= sheet.columns;
     range.textContent = keyOf(top, left) + '–' + keyOf(endRow - 1, endColumn - 1);
+    const dimsEl = tabs.querySelector('.sheet-dims');
+    if (dimsEl) dimsEl.textContent = `${sheet.rows} 行 × ${sheet.columns} 列`;
     filterButton.setAttribute('aria-pressed', String(Boolean(sheet.filter)));
     clearFilter.disabled = !sheet.filter;
     freeze.setAttribute('aria-pressed', String(Boolean(frozenRows || frozenColumns)));
+    quickFreezeRow.setAttribute('aria-pressed', String(frozenRows === 1));
     if (!shownRow(sheet, row)) row = displayedRows[0] ?? cellRange(sheet.filter?.range)?.top ?? 0;
     updateSelection();
     charts.refresh();

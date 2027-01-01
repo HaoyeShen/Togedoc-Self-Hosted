@@ -1,4 +1,6 @@
-"""Owner operations. Only authenticated, encrypted libsodium box messages are accepted."""
+"""Shared owner operations and the paired command-line console transport."""
+import asyncio
+import logging
 import base64
 import hashlib
 import json
@@ -139,6 +141,18 @@ class Owner:
             with self.db.transaction():
                 return generate_invite(self.db.conn)
         target=''
+        if action=='registration':
+            # Apply both flags in one transaction. Never briefly open a closed site.
+            mode = args.get('mode')
+            if mode not in ('open', 'closed', 'invite'):
+                raise ValueError('Invalid registration mode')
+            closed, invite = mode == 'closed', mode == 'invite'
+            with self.db.transaction():
+                self.db.execute("INSERT OR REPLACE INTO owner_settings VALUES('invite_only',?)", (int(invite),))
+                self.db.execute("INSERT OR REPLACE INTO owner_settings VALUES('registration_closed',?)", (int(closed),))
+                self.db.execute('INSERT INTO owner_audit VALUES(?,?,?,?)', (uid(), action, mode, now()))
+            self.registration_closed, self.invite_only = closed, invite
+            return {'done': True}
         if action=='configure_github':
             self.service.github.configure(args)
         elif action in ('account_default_limit','account_limit'):
@@ -163,13 +177,29 @@ class Owner:
         elif action in ('maintenance','registration_closed','invite_only'):
             enabled=args['enabled']
             if not isinstance(enabled,bool): raise ValueError('开关值无效')
+            unsaved=[]
             if action=='maintenance' and enabled:
                 for room in list(self.service.collab.rooms.values()):
-                    if room.dirty:self.service.collab.save(room,room.file['owner_id'],version='进入维护前保存')
+                    self.service.collab._cancel_autosave(room)
+                    if room.dirty:
+                        try:
+                            self.service.collab.save(room,room.file['owner_id'],version='进入维护前保存',require_editor=False)
+                        except sqlite3.IntegrityError:
+                            try:
+                                self.service.collab.save(room,room.file['owner_id'],version=None,require_editor=False)
+                            except Exception:
+                                logging.exception('Failed to save room %s before maintenance', room.file['id'])
+                                unsaved.append(room.file['id'])
+                        except Exception:
+                            logging.exception('Failed to save room %s before maintenance', room.file['id'])
+                            unsaved.append(room.file['id'])
             self.db.execute('INSERT OR REPLACE INTO owner_settings VALUES(?,?)',(action,int(enabled)))
             setattr(self,action,enabled)
             if action=='maintenance' and enabled: await self.service.collab.close()
             target='on' if enabled else 'off'
+            if unsaved:
+                self.db.execute('INSERT INTO owner_audit VALUES(?,?,?,?)',(uid(),action,target,now()))
+                return {'done':True,'target':target,'unsaved':unsaved}
         elif action in ('disable','enable','revoke'):
             target=args['id']
             if not self.db.one('SELECT id FROM users WHERE id=? AND demo=0',(target,)):raise ValueError('账号不存在')
@@ -183,11 +213,19 @@ class Owner:
         elif action=='backup':
             directory=self.db.directory/'owner-backups';directory.mkdir(exist_ok=True)
             target='documents-'+uid()+'.sqlite'
-            connection=sqlite3.connect(directory/target)
-            try:
-                self.db.conn.backup(connection)
-                if connection.execute('PRAGMA quick_check').fetchone()[0]!='ok': raise ValueError('备份完整性检查未通过')
-            finally:connection.close()
+            src_path=self.db.directory/'togedoc.sqlite'
+            dst_path=directory/target
+            def _run_backup():
+                src=sqlite3.connect(src_path.as_uri()+'?mode=ro',uri=True)
+                dst=sqlite3.connect(dst_path)
+                try:
+                    src.backup(dst)
+                    if dst.execute('PRAGMA quick_check').fetchone()[0]!='ok':
+                        raise ValueError('备份完整性检查未通过')
+                finally:
+                    dst.close()
+                    src.close()
+            await asyncio.to_thread(_run_backup)
         else:raise ValueError('未知操作')
         self.db.execute('INSERT INTO owner_audit VALUES(?,?,?,?)',(uid(),action,target,now()))
         return {'done':True,'target':target}

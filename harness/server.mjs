@@ -36,6 +36,15 @@ const server = createServer(async (req, res) => {
   }
 });
 
+server.on('error', (err) => {
+  if (err?.code === 'EADDRINUSE') {
+    console.error(`端口 ${port} 已被占用，请通过 PORT 环境变量指定其他端口。`);
+  } else {
+    console.error('本地服务启动失败：', err?.message || err);
+  }
+  process.exit(1);
+});
+
 server.listen(port, '127.0.0.1', () => {
   console.log(`Togedoc Harness · http://127.0.0.1:${server.address().port}`);
 });

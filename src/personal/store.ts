@@ -108,14 +108,18 @@ const channel =
 if (channel)
   channel.onmessage = (e) =>
     changes.dispatchEvent(new CustomEvent("update", { detail: e.data }));
-function announce(owner: string, id: string) {
-  const detail = key(owner, id);
+function announce(owner: string, id: string, source?: string) {
+  const detail = { key: key(owner, id), source };
   changes.dispatchEvent(new CustomEvent("update", { detail }));
   channel?.postMessage(detail);
 }
-export function observe(owner: string, id: string, fn: () => void) {
+export function observe(owner: string, id: string, fn: () => void, ignoreSource?: string) {
+  const target = key(owner, id);
   const listener = (event: Event) => {
-    if ((event as CustomEvent).detail === key(owner, id)) fn();
+    const detail = (event as CustomEvent).detail;
+    const eventKey = typeof detail === "string" ? detail : detail?.key;
+    const eventSource = typeof detail === "string" ? undefined : detail?.source;
+    if (eventKey === target && (!ignoreSource || eventSource !== ignoreSource)) fn();
   };
   changes.addEventListener("update", listener);
   return () => changes.removeEventListener("update", listener);
@@ -187,7 +191,8 @@ export async function createPersonal(
   await record(owner, id, () => ({ file, state }));
   return file;
 }
-export async function persist(owner: string, id: string, update: Uint8Array) {
+export async function persist(owner: string, id: string, update: Uint8Array, source?: string) {
+  let updated: Personal | undefined;
   await record(owner, id, (old) => {
     if (!old) throw new Error("文件已移除");
     const state = Y.mergeUpdates([old.state, update]);
@@ -195,9 +200,11 @@ export async function persist(owner: string, id: string, update: Uint8Array) {
       { ...old.file, dirty: true, updated_at: new Date().toISOString() },
       state,
     );
+    updated = file;
     return { file, state };
   });
-  announce(owner, id);
+  announce(owner, id, source);
+  return updated;
 }
 export async function changeFile(
   owner: string,
@@ -265,7 +272,8 @@ export function syncFile(owner: string, id: string): Promise<RecordData> {
   inFlight.set(k, promise);
   return promise;
 }
-async function exchange(owner: string, id: string) {
+const CONFLICT_RETRY_DELAYS = [240, 560, 1100];
+async function exchange(owner: string, id: string, attempt = 0): Promise<RecordData> {
   const before = await record(owner, id);
   if (before?.file.mode === "local") throw new Error("此文件仅保存在本机");
   const remote = before ? null : await api<Remote>("/personal/" + id);
@@ -277,17 +285,29 @@ async function exchange(owner: string, id: string) {
     ? to64(Y.encodeStateAsUpdate(doc, f.vector ? from64(f.vector) : undefined))
     : "";
   doc.destroy();
-  const result = await api("/personal/" + id, {
-    method: "POST",
-    body: JSON.stringify({
-      owner,
-      team: f.team_id,
-      kind: f.type,
-      update,
-      vector,
-    }),
-    signal: AbortSignal.timeout(45000),
-  });
+  let result: any;
+  try {
+    result = await api("/personal/" + id, {
+      method: "POST",
+      body: JSON.stringify({
+        owner,
+        team: f.team_id,
+        kind: f.type,
+        update,
+        vector,
+      }),
+      signal: AbortSignal.timeout(45000),
+    });
+  } catch (error) {
+    const status = (error as { status?: number })?.status;
+    if (status === 409 && attempt < CONFLICT_RETRY_DELAYS.length) {
+      const baseDelay = CONFLICT_RETRY_DELAYS[attempt];
+      const jitter = Math.round(Math.random() * 140);
+      await new Promise((resolve) => setTimeout(resolve, baseDelay + jitter));
+      return exchange(owner, id, attempt + 1);
+    }
+    throw error;
+  }
   if (result.removed) {
     await record(owner, id, () => undefined);
     announce(owner, id);
@@ -354,7 +374,12 @@ export async function purgeFile(owner: string, id: string) {
   const { file } = await readFile(owner, id);
   if (!file.deleted) throw new Error("请先移入回收站");
   if (file.mode === "cloud") {
-    await syncFile(owner, id);
+    try {
+      await syncFile(owner, id);
+    } catch (e) {
+      // Allow removing an already-trashed cloud replica even when growth is blocked by quota.
+      if ((e as { status?: number }).status !== 507) throw e;
+    }
     await api("/personal/" + id, {
       method: "DELETE",
       body: JSON.stringify({ owner, team: file.team_id, kind: file.type }),

@@ -1,3 +1,5 @@
+import * as Y from 'yjs';
+import { boardContent } from '../board-model.mjs';
 import { getSchema } from '@tiptap/core';
 import { prosemirrorJSONToYXmlFragment, yXmlFragmentToProsemirrorJSON } from '@tiptap/y-tiptap';
 import { wordExtensions } from '../word-schema.mjs';
@@ -57,6 +59,7 @@ function readSheet(doc, id) {
 const ids = (list) => list.map((x) => x.id);
 const extras = (doc) => doc.getMap('harness:properties');
 export function readModel(doc, type) {
+  if (type === 'board') return { objects: [...doc.getMap('board').values()].map(item => item.toJSON()) };
   if (type === 'python') return { source: doc.getText('source').toString() };
   const properties = extras(doc).toJSON();
   if (type === 'word') return { ...yXmlFragmentToProsemirrorJSON(doc.getXmlFragment('default')), ...properties };
@@ -77,10 +80,40 @@ export function readModel(doc, type) {
     parent: null,
     ...doc.getMap('node:' + id).toJSON(),
   }));
+  // Two concurrent reparent operations can form a cycle even if both clients
+  // started with valid trees. Cut one edge in the rendered view.
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  const visited = new Set();
+  for (const node of nodes) {
+    let current = node;
+    const path = new Set();
+    while (current && !visited.has(current.id)) {
+      path.add(current.id);
+      if (current.parent != null && (path.has(current.parent) || !byId.has(current.parent))) {
+        current.parent = null;
+        break;
+      }
+      current = byId.get(current.parent);
+    }
+    for (const id of path) visited.add(id);
+  }
   return { ...properties, nodes };
 }
 export function writeModel(doc, type, before, after, { replaceWord = false } = {}) {
   doc.transact(() => {
+    // Import or restore a file. Live gestures edit the nested Y types directly.
+    if (type === 'board') {
+      const { objects } = boardContent(after);
+      const board = doc.getMap('board');
+      board.clear();
+      for (const { text, points, ...item } of objects) {
+        const entry = new Y.Map(Object.entries(item));
+        board.set(item.id, entry);
+        if (item.kind === 'text') entry.set('text', new Y.Text(text));
+        else entry.set('points', Y.Array.from(points));
+      }
+      return;
+    }
     if (type === 'python') {
       const text = doc.getText('source'), old = text.toString(), next = after.source;
       if (old === next) return;

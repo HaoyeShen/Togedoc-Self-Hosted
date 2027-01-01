@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import { clamp, diagramPositions, morphModes, slideFonts, slideMediaData, slideShapes, slideTransitions, smartArtGeometry, transitionOptions } from './slide-model.mjs';
+import { clamp, slideImageFrame, diagramPositions, morphModes, slideFonts, slideMediaData, slideShapes, slideTransitions, smartArtGeometry, transitionOptions } from './slide-model.mjs';
 import { embeddedImage, officeLink, validColor } from './model.mjs';
 import { writeSlideTiming } from './slide-timing.mjs';
 import { formulaOmml } from './slide-formulas.mjs';
@@ -108,12 +108,12 @@ export function putSlideObject(slide, object, frame, deck) {
       vert: object.textDirection === 'vertical' ? 'eaVert' : 'horz',
       superscript: object.script === 'super', subscript: object.script === 'sub', charSpacing: Number(object.charSpacing) || undefined,
       lineSpacingMultiple: Number(object.lineSpacing) || undefined, fit: ['none', 'shrink', 'resize'].includes(object.fit) ? object.fit : 'none',
-      color: validColor(object.color, '#2f513b').slice(1), fontSize: object.size,
+      color: validColor(object.color, '#173573').slice(1), fontSize: object.size,
       bold: object.bold, italic: object.italic, underline: object.underline ? { style: 'sng' } : undefined,
       strike: object.strike ? 'sngStrike' : undefined, shadow: object.shadow ? { type: 'outer', color: '769781', opacity: .45, blur: 4, angle: 45, offset: 2 } : undefined });
   } else if (Object.hasOwn(slideShapes, object.type)) {
-    slide.addShape(object.type, { ...frame, ...hyperlink, fill: { color: validColor(object.fill, '#93b59a').slice(1) },
-      line: { color: validColor(object.line, '#527158').slice(1), width: 1.1 } });
+    slide.addShape(object.type, { ...frame, ...hyperlink, fill: { color: validColor(object.fill, '#95baff').slice(1) },
+      line: { color: validColor(object.line, '#355fa9').slice(1), width: 1.1 } });
   } else if (object.type === 'table' && object.rows?.length) {
     const size = clamp(12 * frame.w / Math.max(3, object.rows[0].length), 7, 14);
     slide.addTable(object.rows.map((row, index) => row.map(cell => ({ text: cell,
@@ -137,13 +137,13 @@ export function putSlideObject(slide, object, frame, deck) {
     for (const [from, to] of links) {
       const [x1, y1] = center(boxes[from]), [x2, y2] = center(boxes[to]);
       slide.addShape('line', { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x1 - x2), h: Math.abs(y1 - y2),
-        flipV: (x2 - x1) * (y2 - y1) < 0, line: { color: validColor(object.line, '#648574').slice(1), width: 1.2 },
+        flipV: (x2 - x1) * (y2 - y1) < 0, line: { color: validColor(object.line, '#628ad2').slice(1), width: 1.2 },
         objectName: frame.objectName + '-link-' + from + '-' + to });
     }
     for (const [index, box] of boxes.entries()) {
       slide.addText(box.label, { x: frame.x + box.x * frame.w / 100, y: frame.y + box.y * frame.h / 100, w: box.w * frame.w / 100,
         h: box.h * frame.h / 100, shape: 'roundRect', align: 'center', valign: 'mid', margin: .02, fontSize: clamp(frame.w * 2.5, 6, 14),
-        fontFace, fill: { color: validColor(object.fill, '#93b59a').slice(1) }, color: '243D2D', objectName: frame.objectName + '-node-' + index });
+        fontFace, fill: { color: validColor(object.fill, '#95baff').slice(1) }, color: '243D2D', objectName: frame.objectName + '-node-' + index });
     }
   } else if (object.type === 'picture' && embeddedImage(object.data)) {
     slide.addImage({ ...frame, ...hyperlink, data: object.data });
@@ -274,7 +274,8 @@ export async function finishSlidePackage(buffer, deck) {
       overrides.push('<Override PartName="/ppt/comments/' + filename + '" ContentType="application/vnd.openxmlformats-officedocument.presentationml.comments+xml"/>');
     }
     const entries = (slide.objects ?? []).map(({ data, ...object }) => object);
-    spread.push({ id: slide.id, section: slide.section, theme: slide.theme, objects: entries });
+    spread.push({ id:slide.id, section:slide.section, theme:slide.theme, objects:entries,
+      ...(slide.image ? {imageFrame:slideImageFrame(slide)} : {}) });
   }
   const presRels = 'ppt/_rels/presentation.xml.rels';
   if (commentIndex) {

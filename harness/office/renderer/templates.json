@@ -1,0 +1,247 @@
+{
+  "word": {
+    "type": "doc",
+    "content": [
+      {
+        "type": "heading",
+        "attrs": {
+          "level": 1
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "把好想法，变成共同的作品"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "每一个出色的项目，都从一个值得分享的想法开始。这里是团队的协作空间，让我们一起记录、讨论、创造。"
+          }
+        ]
+      },
+      {
+        "type": "heading",
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "01  项目概览"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "项目目标：打造简单、自然的协作体验，让团队专注于真正重要的事情。"
+          }
+        ]
+      },
+      {
+        "type": "heading",
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "02  我们将如何开始"
+          }
+        ]
+      },
+      {
+        "type": "bulletList",
+        "content": [
+          {
+            "type": "listItem",
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "梳理项目目标，建立共同的方向"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "listItem",
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "邀请团队成员，分工并行推进"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "listItem",
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "记录每一步进展，让好想法持续生长"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "heading",
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "03  下一步行动"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "在这里写下你的想法，也欢迎伙伴们一起补充。"
+          }
+        ]
+      }
+    ]
+  },
+  "sheet": {
+    "name": "工作表",
+    "rows": 40,
+    "columns": 12,
+    "cells": {
+      "A1": "项目",
+      "B1": "负责人",
+      "C1": "预算",
+      "D1": "实际支出",
+      "E1": "进度",
+      "A2": "用户研究",
+      "B2": "待分配",
+      "C2": "5000",
+      "D2": "3200",
+      "E2": "进行中",
+      "A3": "产品设计",
+      "B3": "待分配",
+      "C3": "8000",
+      "D3": "6100",
+      "E3": "进行中",
+      "A4": "开发与测试",
+      "B4": "待分配",
+      "C4": "15000",
+      "D4": "7500",
+      "E4": "待开始",
+      "A5": "合计",
+      "C5": "=SUM(C2:C4)",
+      "D5": "=SUM(D2:D4)"
+    },
+    "extraSheets": []
+  },
+  "slide": {
+    "slides": [
+      {
+        "id": "slide-1",
+        "title": "让好的想法\n在一起生长",
+        "subtitle": "TOGETHER, WE CREATE.\n团队项目提案 · 2026",
+        "color": "#eff6ff",
+        "layout": "cover"
+      },
+      {
+        "id": "slide-2",
+        "title": "每一种可能\n都值得被看见",
+        "subtitle": "01  我们的目标\n02  核心方案\n03  行动计划",
+        "color": "#f5f3ff",
+        "layout": "content"
+      }
+    ]
+  },
+  "mind": {
+    "nodes": [
+      {
+        "parent": null,
+        "id": "root",
+        "label": "一个好想法",
+        "x": 0,
+        "y": 160,
+        "color": "#2563eb"
+      },
+      {
+        "parent": "root",
+        "id": "a",
+        "label": "发现问题",
+        "x": 320,
+        "y": 40,
+        "color": "#d97706"
+      },
+      {
+        "parent": "root",
+        "id": "b",
+        "label": "探索可能",
+        "x": 320,
+        "y": 160,
+        "color": "#0284c7"
+      },
+      {
+        "parent": "root",
+        "id": "c",
+        "label": "一起行动",
+        "x": 320,
+        "y": 280,
+        "color": "#7c3aed"
+      },
+      {
+        "parent": "a",
+        "id": "d",
+        "label": "倾听用户的声音",
+        "x": 620,
+        "y": 0,
+        "color": "#d97706"
+      },
+      {
+        "parent": "a",
+        "id": "e",
+        "label": "找到真正的需求",
+        "x": 620,
+        "y": 80,
+        "color": "#d97706"
+      }
+    ]
+  },
+  "board": {
+    "objects": [
+      {
+        "id": "topic",
+        "x": 84,
+        "y": 85,
+        "kind": "text",
+        "text": "讨论主题",
+        "size": 32,
+        "color": "#2563eb",
+        "time": 0
+      }
+    ]
+  },
+  "python": {
+    "source": "def main():\n    print(\"你好，Togedoc！\")\n\n\nif __name__ == \"__main__\":\n    main()\n"
+  }
+}

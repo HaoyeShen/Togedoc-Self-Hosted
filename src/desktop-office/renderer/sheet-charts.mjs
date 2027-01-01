@@ -3,7 +3,7 @@ import { chartSeries, sheetChartTypes } from '../sheet-charts.mjs';
 import { cellRange, rangeAddress } from '../sheet-tools.mjs';
 import { editDialog, el, field, iconAction, selectField, toolGroup } from './ui.mjs';
 
-const colors = ['#568768', '#6388b6', '#c9935b', '#9a77ad', '#68a3a6', '#b46c6c', '#879c55', '#8e8b83'];
+const colors = ['#3976df', '#6388b6', '#c9935b', '#9a77ad', '#579acb', '#b46c6c', '#ec9615', '#8e8b83'];
 const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 3, notation: 'compact' });
 
 export function sheetChartEditor(host, current, usedRange, save) {
@@ -103,7 +103,7 @@ export function draw(chart, points) {
       offset += fraction;
       if (index < 7) {
         item('rect', { x: 177, y: 17 + index * 17, width: 9, height: 9, rx: 2, fill: color });
-        item('text', { x: 191, y: 25 + index * 17, fill: '#546b56', 'font-size': 10 }, label.slice(0, 13) + ' · ' + number.format(values[index]));
+        item('text', { x: 191, y: 25 + index * 17, fill: '#475569', 'font-size': 10 }, label.slice(0, 13) + ' · ' + number.format(values[index]));
       }
     });
     return svg;
@@ -114,8 +114,8 @@ export function draw(chart, points) {
   for (let i = 0; i <= 4; i++) {
     const value = min + (max - min) * i / 4;
     const y = 119 - 99 * i / 4;
-    item('path', { d: 'M44 ' + y + 'H348', stroke: '#e2e9de' });
-    item('text', { x: 40, y: y + 2, 'text-anchor': 'end', fill: '#546b56', 'font-size': 9 }, number.format(value));
+    item('path', { d: 'M44 ' + y + 'H348', stroke: '#e2e8f0' });
+    item('text', { x: 40, y: y + 2, 'text-anchor': 'end', fill: '#475569', 'font-size': 9 }, number.format(value));
   }
   if (chart.type === 'line') {
     item('polyline', { points: values.map((value, i) => (46 + (i + .5) * width) + ',' + dy(value)).join(' '),
@@ -129,7 +129,7 @@ export function draw(chart, points) {
     title.textContent = label + ' · ' + (value ?? '');
     point.append(title);
     if (index % Math.max(1, Math.ceil(points.length / 7)) === 0) {
-      item('text', { x, y: 139, 'text-anchor': 'middle', fill: '#546b56', 'font-size': 9 }, label.slice(0, 7));
+      item('text', { x, y: 139, 'text-anchor': 'middle', fill: '#475569', 'font-size': 9 }, label.slice(0, 7));
     }
   });
   return svg;

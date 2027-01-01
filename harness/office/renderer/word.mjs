@@ -24,11 +24,9 @@ export function wordEditor(host, file, save, toast, context, sharedDoc) {
     extensions: sharedDoc ? [...wordExtensions.map(ext => ext.name === 'starterKit' ? ext.configure({ undoRedo:false }) : ext),
       Collaboration.configure({ document:sharedDoc })] : wordExtensions,
     ...(sharedDoc ? {} : { content:file.content }),
-    editorProps: { attributes: { 'aria-label': 'Word 正文', role: 'textbox', 'aria-multiline': 'true', spellcheck: 'false' } },
+    editorProps: { attributes: { 'aria-label': 'Word 正文', tabindex: '0', role: 'textbox', 'aria-multiline': 'true', spellcheck: 'false' } },
     onUpdate: ({editor: changedEditor}) => {
-      const { pageSettings, pageSettingsRevision, review } = file.content;
-      file.content = { ...changedEditor.getJSON(), ...(pageSettings ? { pageSettings } : {}),
-        ...(pageSettingsRevision ? { pageSettingsRevision } : {}), ...(review ? { review } : {}) };
+      file.content = { ...file.content, ...changedEditor.getJSON() };
       save();
     },
   });
@@ -80,7 +78,7 @@ export function wordEditor(host, file, save, toast, context, sharedDoc) {
     const chain = editor.chain().focus();
     (size.input.value ? chain.setFontSize(size.input.value) : chain.unsetFontSize()).run();
   });
-  const color = iconColor('text', '文字颜色', '#2e3830');
+  const color = iconColor('text', '文字颜色', '#0f172a');
   color.input.addEventListener('input', () => editor.chain().focus().setColor(color.input.value).run());
   const highlight = iconColor('palette', '文字底色', '#f5e6a6');
   highlight.input.addEventListener('input', () => editor.chain().focus().setBackgroundColor(highlight.input.value).run());
@@ -152,7 +150,7 @@ export function wordEditor(host, file, save, toast, context, sharedDoc) {
   });
   tools.addEventListener('click', event => {
     if (file.content.review?.locked && event.target.closest('.office-tool-page') &&
-        !['审阅','视图'].includes(event.target.closest('.office-tool-page').getAttribute('aria-label'))) {
+        !['审阅','视图'].includes(event.target.closest('.office-tool-page').dataset.toolSection)) {
       event.preventDefault();
       event.stopImmediatePropagation();
       toast('文档已定稿，可在审阅页解除定稿。');
@@ -160,7 +158,7 @@ export function wordEditor(host, file, save, toast, context, sharedDoc) {
   }, true);
   tools.addEventListener('change', event => {
     if (file.content.review?.locked && event.target.closest('.office-tool-page') &&
-        !['审阅','视图'].includes(event.target.closest('.office-tool-page').getAttribute('aria-label'))) {
+        !['审阅','视图'].includes(event.target.closest('.office-tool-page').dataset.toolSection)) {
       event.stopImmediatePropagation();
       refreshTools();
       toast('文档已定稿，可在审阅页解除定稿。');
@@ -454,7 +452,7 @@ export function wordEditor(host, file, save, toast, context, sharedDoc) {
     const current = editor.getAttributes('textStyle');
     size.input.value = current.fontSize ?? '';
     font.input.value = current.fontFamily ?? '';
-    color.sync(validColor(current.color, '#2e3830'));
+    color.sync(validColor(current.color, '#1e293b'));
     highlight.sync(validColor(current.backgroundColor, '#f5e6a6'));
     const inTable = editor.isActive('table');
     for (const control of [...tableTools, ...tableCommands]) control.disabled = !inTable;

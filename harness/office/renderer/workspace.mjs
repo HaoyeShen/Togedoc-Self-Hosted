@@ -1,5 +1,9 @@
+import './studio/studio-language.ts';
+import { commentButton } from './discussion.mjs';
 import { editorActionBar } from './editor-actions.mjs';
-import { libraryControls, sortedFiles, libraryLayout } from './library-controls.mjs';
+import { mountStudio } from './studio/studio-motion.ts';
+import { localLibrary } from './local-library.mjs';
+import templates from './templates.json' with { type: 'json' };
 import { contextActions } from './context-actions.mjs';
 import { teamWorkspace } from './team-workspace.mjs';
 import { blankContent, cleanName, formats, generationShapes } from '../model.mjs';
@@ -11,7 +15,8 @@ import { rasterizeMind } from './mind-export.mjs';
 
 const editors = {};
 const editorImports = {
-  word: () => import('./word.mjs').then(m => m.wordEditor),
+  word: () => import('./studio/mount.tsx').then(m => m.wordEditor),
+  board: () => import('./studio/mount.tsx').then(m => m.boardEditor),
   sheet: () => import('./sheet.mjs').then(m => m.sheetEditor),
   slide: () => import('./slide.mjs').then(m => m.slideEditor),
   mind: () => import('./mind.mjs').then(m => m.mindEditor),
@@ -26,7 +31,32 @@ function loadEditor(kind) {
   return loadingEditors.get(kind);
 }
 const accepted = '.docx,.xlsx,.xls,.csv,.pptx,.json,.md,.txt,.xmind,.py';
-const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
+const typeNames = { word: '文档', sheet: '表格', slide: '演示文稿', mind: '思维导图', board: '白板', python: 'Python' };
+const templateNames = { word: '项目协作计划', sheet: '团队项目预算', slide: '团队项目提案', mind: '灵感探索地图', board: '团队白板', python: 'Python 脚本' };
+const glassIconAssets = {
+  word: '/assets/icon-word.jpg',
+  sheet: '/assets/icon-sheet.jpg',
+  slide: '/assets/icon-slide.jpg',
+  mind: '/assets/icon-mind.jpg',
+  board: '/assets/icon-board.jpg',
+  python: '/assets/icon-python.jpg',
+  folder: '/assets/icon-folder.jpg',
+};
+
+function glassFormatIcon(type, extraClass = '') {
+  const wrap = el('span', `office-format file-icon-glass ${type}${extraClass ? ' ' + extraClass : ''}`);
+  const src = glassIconAssets[type];
+  if (src) {
+    const img = el('img', 'file-icon-img');
+    img.srcset = src.replace('/assets/', '/assets/optimized/').replace('.jpg', '.webp') + ' 1x';
+    img.src = src;
+    img.alt = '';
+    img.setAttribute('aria-hidden', 'true');
+    img.loading = 'lazy';
+    wrap.append(img);
+  }
+  return wrap;
+}
 
 function openDatabase() {
   return new Promise((resolve, reject) => {
@@ -63,9 +93,6 @@ export function initOffice({ host, getProject, icon, toast, askModel, hasModel, 
   const agentUndo = new Map();
   let undoButton;
   let files = [];
-  let query = '';
-  let activeType = 'all';
-  let fileSection;
   let viewRevision = 0;
   let draft;
   let saveLabel;
@@ -97,11 +124,28 @@ export function initOffice({ host, getProject, icon, toast, askModel, hasModel, 
   const generateClose = document.getElementById('generate-office-close');
   let generation;
   let visiblePreview;
-  selectOptions(generateType, Object.entries(formats).map(([key, format]) => [key, format.label]), 'word');
+  selectOptions(generateType, Object.entries(formats).filter(([type]) => Object.hasOwn(generationShapes, type)).map(([key, format]) => [key, format.label]), 'word');
   const teamArea = el('section','team-workspace');
   teamArea.hidden = true;
   host.append(library, editorArea, teamArea, input);
-  const online = teamWorkspace({root:teamArea, editors, loadEditor, localFiles:()=>transact('readonly', store=>store.index('project').getAll(getProject().id)), openLocal:openDocument, icon, toast, onTeamDocument, draftPrompt, openGenerate, back:()=>showLibrary(),
+  const catalogue = localLibrary({
+    host: library, getFiles: () => files, getProject, transact, open: selectEditor, create: openNewFile,
+    upload: file => file ? enterTeam(file) : !importing && input.click(), download: exportDocument,
+    rename: onDocumentRenamed, icon, fileIcon: glassFormatIcon, toast, createFile: newFile,
+    removed: file => { agentUndo.delete(file.id); revisions.delete(file.id); onDocumentDeleted(file); },
+  });
+  const localFiles = async () => (await transact('readonly', store => store.index('project').getAll(getProject().id)))
+    .filter(file => !file.trashedAt && Object.hasOwn(formats, file.type));
+  async function saveLocal(name, bytes, mime) {
+    try {
+      const safeName = name.replace(/[\\/:*?"<>|]/g, '_');
+      if (!window.harnessDesktop?.saveFile) { downloadFile(bytes, mime, safeName); return; }
+      const result = await window.harnessDesktop.saveFile(safeName, bytes, getProject().path);
+      if (result?.error) toast(result.error);
+      else if (result?.saved) toast('已保存 ' + safeName);
+    } catch (error) { toast(error.message || '文件导出失败。'); }
+  }
+  const online = teamWorkspace({root:teamArea, editors, saveLocal, loadEditor, localFiles, openLocal:openDocument, icon, toast, onTeamDocument, draftPrompt, openGenerate, back:()=>showLibrary(),
     localCopy:(type,content,name)=>newFile(type,content,name,getProject().id,'',{shouldOpen:()=>false})});
   function enterTeam(file) {
     if (online.visible) return online.overview();
@@ -114,6 +158,10 @@ export function initOffice({ host, getProject, icon, toast, askModel, hasModel, 
     document.getElementById('all-files').removeAttribute('aria-current');
     document.getElementById('team-space').classList.add('active');
     document.getElementById('team-space').setAttribute('aria-current','page');
+    document.getElementById('topbar-all-files')?.classList.remove('active');
+    document.getElementById('topbar-all-files')?.removeAttribute('aria-current');
+    document.getElementById('topbar-team-space')?.classList.add('active');
+    document.getElementById('topbar-team-space')?.setAttribute('aria-current', 'page');
     library.hidden = editorArea.hidden = true;
     void online.open(source).catch(e=>toast(e.message));
   }
@@ -150,9 +198,11 @@ export function initOffice({ host, getProject, icon, toast, askModel, hasModel, 
     title.maxLength = 120;
     title.classList.add('office-title');
     title.addEventListener('change', () => {
-      file.name = cleanName(title.value, '未命名' + formats[file.type].label);
+      const nextName = cleanName(title.value, file.name);
+      if (nextName === file.name) { title.value = file.name; return; }
+      file.name = nextName;
       title.value = file.name;
-      save(file);
+      void save(file).then(ok => { if (ok && currentId === file.id) toast('名称已更新'); });
       onDocumentRenamed(file);
     });
     title.addEventListener('keydown', event => { if (event.key === 'Enter') title.blur(); });
@@ -163,11 +213,30 @@ export function initOffice({ host, getProject, icon, toast, askModel, hasModel, 
     saveStatus.append(icon(el('span'), 'check'), saveLabel);
     identity.append(title, saveStatus);
     const ext = formats[file.type].extension.toUpperCase();
-    const exportButton = iconAction('download', '导出 ' + ext, () => exportDocument(file), 'primary');
+    const exportButton = iconAction('download', '导出 ' + ext, () => exportDocument(file), 'export-action');
+    exportButton.append(el('span', 'document-action-label', '导出'));
+    const saveNow = action('保存', async () => {
+      if (saveNow.disabled) return;
+      flushInput();
+      saveNow.disabled = true;
+      if (await save(file)) toast('已保存到本机');
+      saveNow.disabled = false;
+    }, 'office-button primary save-now');
+    saveNow.setAttribute('aria-label', '保存到本机');
+    saveNow.title = '保存到本机（⌘S）';
     const tools = el('div', 'office-document-actions');
     undoButton = iconAction('undo-agent', '撤销 Agent 修改', () => undoAgentEdit(file));
-    tools.append(action('上传到云端或团队',()=>enterTeam(file)), undoButton, iconAction('history', '文档版本', () => showVersions(file)), exportButton);
+    const upload = iconAction('cloud-upload', '上传到云端或团队', () => enterTeam(file), 'cloud-upload');
+    upload.append(el('span', 'document-action-label', '上传'));
+    tools.append(undoButton, saveNow, commentButton(editorArea,file,{save}), iconAction('history', '文档版本', () => showVersions(file)), exportButton, upload);
     updateUndo();
+    if (file.type === 'word') {
+      tools.append(iconAction('notes', '导出 Markdown (.md)', async () => {
+        const { wordJsonToMarkdown } = await import('./studio/markdown.ts');
+        await context.saveLocal(file.name.replace(/\.(?:md|docx)$/i, '') + '.md',
+          new TextEncoder().encode(wordJsonToMarkdown(file.content)).buffer, 'text/markdown;charset=utf-8');
+      }));
+    }
     if (file.type === 'mind') {
       const variants = iconSelect('vector', '其他导图导出格式', [
         ['', '选择导出格式'], ['svg', 'SVG 矢量图'], ['png', 'PNG 图片'], ['pdf', 'PDF 文档'], ['xmind', 'XMind 导图'],
@@ -180,9 +249,12 @@ export function initOffice({ host, getProject, icon, toast, askModel, hasModel, 
       tools.append(variants.control);
     }
     top.append(back, el('span', 'office-head-divider'),
-      icon(el('span', 'office-format ' + file.type), formats[file.type].icon), identity, tools);
+      glassFormatIcon(file.type), identity, tools);
     const contents = el('div', 'office-editor-body');
-    editorArea.replaceChildren(top, editorActionBar(contents, file.type, true, openGenerate));
+    const slot = document.getElementById('editor-header-slot');
+    slot.replaceChildren(top);
+    slot.hidden = false;
+    editorArea.replaceChildren(editorActionBar(contents, file.type, true, openGenerate));
     if (file.notice) {
       const notice = el('div', 'office-notice');
       const message = el('span', '', file.notice);
@@ -197,6 +269,7 @@ export function initOffice({ host, getProject, icon, toast, askModel, hasModel, 
     editorArea.append(contents);
     const context = {
       draftPrompt,
+      exportAs: variant => exportDocument(file, variant),
       async importFile(input) {
         const response = await officeRequest('import', input, { 'X-File-Name': encodeURIComponent(input.name) });
         const imported = await response.json();
@@ -213,17 +286,10 @@ export function initOffice({ host, getProject, icon, toast, askModel, hasModel, 
         return id;
       },
       updateWordScroll(ratio) {
-        for (const [id, fileId] of wordWindows) if (fileId === file.id) window.harnessDesktop.updateAuxiliary(id,
-          { name: file.name, content: file.content, ratio });
+        for (const [id, fileId] of wordWindows) if (fileId === file.id) window.harnessDesktop.updateAuxiliary(id, { ratio });
       },
       encrypt: () => exportEncrypted(file),
-      async saveLocal(name, bytes, mime) {
-        const safeName = name.replace(/[\\/:*?"<>|]/g, '_');
-        if (!window.harnessDesktop?.saveFile) { downloadFile(bytes, mime, safeName); return; }
-        const result = await window.harnessDesktop.saveFile(safeName, bytes, getProject().path);
-        if (result?.error) toast(result.error);
-        else if (result?.saved) toast('已保存 ' + safeName);
-      },
+      saveLocal,
     };
     editor = editors[file.type](contents, file, () => save(file), toast, context);
     contents.addEventListener('keydown', event => {
@@ -303,6 +369,9 @@ export function initOffice({ host, getProject, icon, toast, askModel, hasModel, 
     saveLabel = null;
     undoButton = null;
     currentId = null;
+    const slot = document.getElementById('editor-header-slot');
+    slot.hidden = true;
+    slot.replaceChildren();
     editorArea.replaceChildren();
   }
 
@@ -345,7 +414,7 @@ export function initOffice({ host, getProject, icon, toast, askModel, hasModel, 
 
   function beginAgentEdit(fileId) {
     if (online.visible) return online.beginAgentEdit(fileId);
-    if (!currentFile || currentFile.id !== fileId) return null;
+    if (!currentFile || currentFile.type === 'board' || currentFile.id !== fileId) return null;
     flushInput();
     return { id: fileId, type: currentFile.type, name: currentFile.name,
       visit: viewRevision, revision: revisions.get(fileId) ?? 0, snapshot: snapshot(currentFile) };
@@ -485,7 +554,8 @@ export function initOffice({ host, getProject, icon, toast, askModel, hasModel, 
 
   async function newFile(type, content = blankContent(type), name = '未命名' + formats[type].label,
     projectId = getProject().id, notice = '', options = {}) {
-    const file = { id: crypto.randomUUID(), projectId, name, type, content, updated: Date.now(), ...(notice ? { notice } : {}) };
+    const folderId = options.folderId ?? (projectId === getProject().id ? catalogue.folderId : '');
+    const file = { id: crypto.randomUUID(), projectId, folderId, name, type, content, updated: Date.now(), ...(notice ? { notice } : {}) };
     const saved = await save(file);
     if (!saved) throw new Error('新文件未能保存。');
     onDocumentCreated(file, options.prompt);
@@ -511,30 +581,45 @@ export function initOffice({ host, getProject, icon, toast, askModel, hasModel, 
     if (currentFile?.id === id) return true;
     const projectId = getProject().id;
     const item = await transact('readonly', store => store.get(id));
-    if (!item || item.projectId !== projectId || getProject().id !== projectId) return false;
+    if (!item || item.trashedAt || !Object.hasOwn(formats, item.type) || item.projectId !== projectId || getProject().id !== projectId) return false;
     if (online.visible) await online.hide();
     return (await selectEditor(item)) !== false;
   }
 
-  async function deleteDocument(file) {
-    if (!confirm('删除工作区中的「' + file.name + '」？')) return;
-    try {
-      await transact('readwrite', store => store.delete(file.id));
-      files = files.filter(item => item.id !== file.id);
-      agentUndo.delete(file.id);
-      revisions.delete(file.id);
-      onDocumentDeleted(file);
-      if (!currentId && file.projectId === getProject().id) renderFiles();
-    } catch {
-      toast('文件删除失败。');
+  function browseTemplates() {
+    const popup = el('dialog', 'studio-templates');
+    popup.setAttribute('aria-label','文件模板');
+    const bar = el('header','template-header');
+    bar.append(el('h2','','文件模板'), iconAction('close','关闭',() => popup.close()));
+    const cards = el('div','template-grid');
+    for (const [type, name] of Object.entries(templateNames)) {
+      const card = action('', () => {
+        popup.close();
+        const input = field('input','文件名称',name);
+        input.required = true;
+        input.maxLength = 120;
+        editDialog(host, '新建' + typeNames[type], [['文件名称', input]], () => {
+          const title = cleanName(input.value, '');
+          if (!title) return '请输入文件名称。';
+          void newFile(type, structuredClone(templates[type]), title).catch(e => toast(e.message));
+        }, '创建' + typeNames[type]);
+        input.select();
+      }, 'template-item ' + type);
+      card.append(glassFormatIcon(type), el('strong','',name), el('small','',typeNames[type] + '模板'));
+      cards.append(card);
     }
+    popup.append(bar, cards);
+    host.append(popup);
+    popup.addEventListener('close', () => popup.remove(), { once: true });
+    popup.showModal();
   }
 
   function typeCard(type, format, select) {
-    const card = action('', select, 'office-create-card');
+    const card = action('', select, 'office-create-card ' + type);
     const text = el('div', 'office-card-text');
     text.append(el('strong', '', format.label));
-    card.append(icon(el('span', 'office-format ' + type), format.icon), text,
+    if (format.summary) text.append(el('small', '', format.summary));
+    card.append(glassFormatIcon(type), text,
       icon(el('span', 'office-create-plus'), 'plus'));
     return card;
   }
@@ -549,90 +634,53 @@ export function initOffice({ host, getProject, icon, toast, askModel, hasModel, 
     newDialog.showModal();
   }
 
+  let releaseStudio;
   function renderLibrary() {
-    const header = el('header', 'office-library-header');
-    const heading = el('div', 'office-greeting');
-    heading.append(el('h1', '', '项目文档'), el('p', '', getProject().name));
-    const toolbar = el('div', 'office-library-actions');
-    const importButton = action('导入文件', () => { if (!importing) input.click(); });
-    importButton.prepend(icon(el('span'), 'upload'));
-    const generate = iconAction('generate-file', 'Agent 生成文件', openGenerate, 'editor-symbol');
-    generate.dataset.tip = '用 Agent 生成新文件';
-    toolbar.append(action('团队与云文档',()=>enterTeam()),importButton, generate);
+    releaseStudio?.();
+    const header = el('header', 'office-library-header workspace-hero');
+    const bg = el('img', 'workspace-hero-bg');
+    bg.srcset = '/assets/optimized/workspace-hero.webp 1x';
+    bg.src = '/assets/workspace-hero.jpg';
+    bg.alt = '';
+    bg.setAttribute('aria-hidden', 'true');
+    const veil = el('div', 'workspace-hero-veil');
+    const heading = el('div', 'office-greeting workspace-hero-content');
+    const project = getProject();
+    const title = el('h1', '', project.name || '本地工作区');
+    if (project.id) title.dataset.i18nSkip = '';
+    title.title = title.textContent;
+    heading.append(title, el('p', '', '文档、表格、演示、导图、白板与 Python，离线也能创作。'));
+    const toolbar = el('div', 'office-library-actions workspace-hero-actions');
+    const quickWord = action('立即创作文档', () => newFile('word').catch(error => toast(error.message)), 'office-button primary');
+    quickWord.prepend(icon(el('span'), 'plus'));
+    const generate = action('AI 生成文件', openGenerate, 'office-button');
+    generate.prepend(icon(el('span'), 'harness'));
+    toolbar.append(quickWord, generate);
     heading.append(toolbar);
-    const art = el('div', 'office-hero-art');
-    art.setAttribute('aria-hidden', 'true');
-    art.append(el('span', 'office-hero-orbit'), el('span', 'office-hero-orbit inner'));
-    for (const type of ['sheet', 'slide', 'word']) {
-      const card = el('span', 'office-hero-card ' + type);
-      card.append(icon(el('span', 'office-format ' + type), formats[type].icon), el('i'), el('i'), el('i'));
-      art.append(card);
-    }
-    header.append(heading, art);
+    const scene = el('div','studio-scene');
+    scene.setAttribute('aria-hidden','true');
+    header.append(bg, scene, veil, heading);
 
-    const create = el('section', 'office-create');
-    create.append(el('h2', '', '新建空白文件'));
-    const cards = el('div', 'office-create-grid');
+    const create = el('section', 'office-create create-section');
+    const createHead = el('div', 'section-title');
+    const templateLink = action('浏览模板', browseTemplates, 'template-link');
+    templateLink.append(icon(el('span'), 'arrow-right'));
+    const actions = el('div', 'create-links');
+    actions.append(iconAction('generate-file', 'Agent 生成文件', openGenerate), templateLink);
+    createHead.append(el('h2', '', '新建文件'), actions);
+    const cards = el('div', 'office-create-grid create-cards');
     for (const [type, format] of Object.entries(formats)) {
-      cards.append(typeCard(type, format, () => newFile(type).catch(error => toast(error.message))));
+      const label = '新建' + typeNames[type];
+      const card = typeCard(type, { label }, () => newFile(type).catch(error => toast(error.message)));
+      card.setAttribute('aria-label', label);
+      card.title = format.summary;
+      cards.append(card);
     }
-    create.append(cards);
-
-    fileSection = el('section', 'office-file-section');
-    library.replaceChildren(header, create, fileSection);
-    renderFiles();
-  }
-
-  function renderFiles() {
-    const filters = [['all', '全部'], ['word', '文档'], ['sheet', '表格'], ['slide', '演示'], ['mind', '导图'], ['python', 'Python']];
-    const shown = files.filter(file => formats[file.type] && (activeType === 'all' || file.type === activeType) &&
-      file.name.toLocaleLowerCase().includes(query));
-    const title = el('div', 'office-section-heading');
-    const heading = el('h2', '', query ? '搜索结果' : '全部文件');
-    heading.append(el('span', 'office-file-count', shown.length));
-    const tabs = el('div', 'office-file-filters');
-    tabs.setAttribute('aria-label', '按文件类型筛选');
-    for (const [type, label] of filters) {
-      const tab = action(label, () => {
-        activeType = type;
-        renderFiles();
-        fileSection.querySelector('[data-filter="' + type + '"]').focus({ preventScroll: true });
-      }, 'office-file-filter');
-      tab.dataset.filter = type;
-      tab.setAttribute('aria-pressed', String(activeType === type));
-      tabs.append(tab);
-    }
-    title.append(heading, tabs, libraryControls(renderFiles));
-    const fileList = el('div', 'office-file-list');
-    fileList.dataset.view = libraryLayout().view;
-    const tableHead = el('div', 'office-file-table-head');
-    tableHead.append(...['名称', '格式', '最近修改', ''].map(text => el('span', '', text)));
-    fileList.append(tableHead);
-    if (!shown.length) {
-      const empty = el('div', 'office-files-empty');
-      empty.append(icon(el('span'), 'folder'), el('p', '', query || activeType !== 'all' ? '没有符合条件的文件' : '还没有文件'));
-      fileList.append(empty);
-    }
-    for (const file of sortedFiles(shown)) {
-      const label = formats[file.type];
-      const row = el('div', 'office-file-row');
-      const open = action('', () => selectEditor(file), 'office-file-open');
-      open.setAttribute('aria-label', file.name + ' ' + label.extension.toUpperCase());
-      open.append(icon(el('span', 'office-format ' + file.type), label.icon), el('strong', '', file.name));
-      const updated = el('time', '', dateFormat.format(file.updated));
-      const remove = action('', () => deleteDocument(file), 'icon-button small');
-      remove.setAttribute('aria-label', '删除 ' + file.name);
-      icon(remove, 'trash');
-      row.append(open, el('span', 'office-file-kind', label.extension.toUpperCase()), updated, remove);
-      contextActions(row, () => ({
-        openFile: () => open.click(),
-        copyName: () => navigator.clipboard.writeText(file.name).catch(() => toast('未能复制文件名')),
-        exportFile: exporting ? null : () => exportDocument(file),
-        deleteFile: () => remove.click(),
-      }));
-      fileList.append(row);
-    }
-    fileSection.replaceChildren(title, fileList);
+    create.append(createHead, cards);
+    const files = el('section', 'office-file-section');
+    library.replaceChildren(header, create, files);
+    releaseStudio = mountStudio(scene);
+    catalogue.mount(files);
   }
 
   async function showLibrary({ reset = false } = {}) {
@@ -640,8 +688,7 @@ export function initOffice({ host, getProject, icon, toast, askModel, hasModel, 
     closeEditor();
     if (reset) {
       document.getElementById('file-search').value = '';
-      query = '';
-      activeType = 'all';
+      catalogue.reset();
     }
     const revision = ++viewRevision;
     editorArea.hidden = true;
@@ -654,15 +701,34 @@ export function initOffice({ host, getProject, icon, toast, askModel, hasModel, 
       const found = await transact('readonly', store => store.index('project').getAll(project.id));
       if (currentId || revision !== viewRevision) return;
       files = found.sort((left, right) => right.updated - left.updated);
-      renderFiles();
+      catalogue.refresh();
     } catch {
       if (revision === viewRevision) toast('无法读取本地文档。');
     }
   }
 
-  input.addEventListener('change', async () => {
+  input.addEventListener('change', () => {
     const file = input.files[0];
     input.value = '';
+    void importDocument(file);
+  });
+  library.addEventListener('dragover', event => {
+    if (!event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    library.classList.add('accept-drop');
+  });
+  library.addEventListener('dragleave', event => {
+    if (!library.contains(event.relatedTarget)) library.classList.remove('accept-drop');
+  });
+  library.addEventListener('drop', event => {
+    event.preventDefault();
+    library.classList.remove('accept-drop');
+    const files = event.dataTransfer?.files;
+    if (files?.length !== 1) return toast('请每次拖入一个文件。');
+    void importDocument(files[0]);
+  });
+  async function importDocument(file) {
     if (!file || importing) return;
     if (file.size > 20 * 1024 * 1024) {
       toast('请选择 20 MB 以下的文件。');
@@ -697,7 +763,7 @@ export function initOffice({ host, getProject, icon, toast, askModel, hasModel, 
     } finally {
       importing = false;
     }
-  });
+  }
 
   function exportEncrypted(file) {
     const key = field('input', '导出密码'), repeated = field('input', '重复导出密码');
@@ -829,10 +895,14 @@ export function initOffice({ host, getProject, icon, toast, askModel, hasModel, 
     createFromAgent,
     search(value) {
       if (online.visible) { online.search(value); return; }
-      query = value.trim().toLocaleLowerCase();
-      if (currentId) showLibrary();
-      else renderFiles();
+      catalogue.search(value);
+      if (currentId) void showLibrary();
     },
+    async showCollection(scope) {
+      await showLibrary({ reset: true });
+      if (!currentId && !online.visible) catalogue.show(scope);
+    },
+    browseTemplates,
     switchProject() { showLibrary({ reset: true }); },
   };
 }

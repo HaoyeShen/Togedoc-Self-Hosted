@@ -25,22 +25,32 @@ function send(provider: WebsocketProvider, command: number, sequence = 0) {
 
 export function useDocumentSave(
   notify: (message: string, error?: boolean) => void,
+  onQuotaFull?: (full: boolean) => void,
 ) {
   const active = useRef<WebsocketProvider | null>(null);
   const pending = useRef<Command | null>(null);
+  const pendingResolve = useRef<((ok: boolean) => void) | null>(null);
+  const quotaCb = useRef(onQuotaFull);
+  quotaCb.current = onQuotaFull;
   const [automatic, setAutomatic] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
   const [versionCount, setVersionCount] = useState(0);
+  const finishPending = (ok: boolean) => {
+    const resolve = pendingResolve.current;
+    pending.current = null;
+    pendingResolve.current = null;
+    setSaving(false);
+    resolve?.(ok);
+  };
   const bind = useCallback(
     (p: WebsocketProvider) => {
       active.current = p;
-      pending.current = null;
+      finishPending(false);
       setAutomatic(false);
       setDirty(false);
       setReady(false);
-      setSaving(false);
       let sequence = 0,
         confirmed = 0;
       const probe = () => send(p, 0, sequence);
@@ -56,8 +66,7 @@ export function useDocumentSave(
       function disconnected() {
         setReady(false);
         if (pending.current) notify("连接中断，请在重连后确认保存状态", true);
-        pending.current = null;
-        setSaving(false);
+        finishPending(false);
       }
       p.messageHandlers[SAVE_MESSAGE] = (_encoder, decoder) => {
         const auto = Boolean(decoding.readVarUint(decoder));
@@ -65,10 +74,10 @@ export function useDocumentSave(
         const ack = decoding.readVarUint(decoder);
         const seen = decoding.readVarUint(decoder);
         if (ack === 6) {
-          pending.current = null;
-          setSaving(false);
+          finishPending(false);
           setDirty(true);
-          notify("云存储空间不足，修改尚未保存。请先导出副本或联系管理员。", true);
+          quotaCb.current?.(true);
+          notify("云存储空间不足，修改尚未保存。请清理回收站/旧版本或先导出副本。", true);
           return;
         }
         if (ack === 5) {
@@ -78,8 +87,10 @@ export function useDocumentSave(
         setAutomatic(auto);
         setDirty(draft || confirmed < sequence);
         if (ack && pending.current === ack) {
-          pending.current = null;
-          setSaving(false);
+          finishPending(true);
+          if (ack === saveCommand.save || ack === saveCommand.version) {
+            quotaCb.current?.(false);
+          }
           if (ack === saveCommand.version) setVersionCount((c) => c + 1);
           notify(
             ack === saveCommand.enable
@@ -99,20 +110,24 @@ export function useDocumentSave(
         p.doc.off("update", update);
         p.off("sync", sync);
         p.off("connection-close", disconnected);
+        finishPending(false);
         active.current = null;
       };
     },
     [notify],
   );
   const run = useCallback(
-    (command: Command) => {
-      if (pending.current) return;
+    (command: Command): Promise<boolean> => {
+      if (pending.current) return Promise.resolve(false);
       if (!active.current || !ready || !send(active.current, command)) {
         notify("连接恢复后即可保存", true);
-        return;
+        return Promise.resolve(false);
       }
       pending.current = command;
       setSaving(true);
+      return new Promise<boolean>((resolve) => {
+        pendingResolve.current = resolve;
+      });
     },
     [notify, ready],
   );

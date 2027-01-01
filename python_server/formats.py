@@ -1,4 +1,5 @@
 """Office conversion for the native editors; uploaded originals stay available."""
+import math
 import base64
 import csv
 import io
@@ -79,6 +80,8 @@ def export_file(kind, content):
                         elif mark_type == 'italic': run.italic = True
                         elif mark_type == 'underline': run.underline = True
                         elif mark_type == 'strike': run.font.strike = True
+                        elif mark_type == 'superscript': run.font.superscript = True
+                        elif mark_type == 'subscript': run.font.subscript = True
                         elif mark_type == 'textStyle':
                             size = re.fullmatch(r'(\d+(?:\.\d+)?)pt', str(mark.get('attrs', {}).get('fontSize', '')))
                             if size and 1 <= float(size[1]) <= 1638:
@@ -86,6 +89,15 @@ def export_file(kind, content):
                             color = hex_color(mark.get('attrs', {}).get('color'))
                             if color:
                                 run.font.color.rgb = WordRGBColor.from_string(color)
+                            font_family = mark.get('attrs', {}).get('fontFamily')
+                            if isinstance(font_family, str) and font_family.strip():
+                                run.font.name = font_family.strip().split(',')[0].strip('"\' ')
+                            bg = hex_color(mark.get('attrs', {}).get('backgroundColor'))
+                            if bg:
+                                shd = OxmlElement('w:shd')
+                                shd.set(qn('w:val'), 'clear')
+                                shd.set(qn('w:fill'), bg)
+                                run._r.get_or_add_rPr().append(shd)
                         elif mark_type == 'code': run.font.name = 'Consolas'
                         elif mark_type == 'link':
                             href = mark.get('attrs',{}).get('href','')
@@ -95,6 +107,14 @@ def export_file(kind, content):
                                 link = OxmlElement('w:hyperlink'); link.set(qn('r:id'),relation)
                                 link.append(run._r); p._p.append(link)
                 elif typ == 'hardBreak': p.add_run().add_break()
+                elif typ == 'mathInline':
+                    run = p.add_run(str(node.get('attrs', {}).get('latex') or ''))
+                    run.font.name = 'Cambria Math'
+                elif typ in ('footnote', 'endnote'):
+                    note = str(node.get('attrs', {}).get('text') or '').strip()
+                    if note:
+                        run = p.add_run(f'[{note}]')
+                        run.font.superscript = True
                 elif typ == 'image':
                     image = image_bytes(node.get('attrs',{}).get('src'))
                     if image: p.add_run().add_picture(image,width=DocInches(5.5))
@@ -104,8 +124,36 @@ def export_file(kind, content):
                 if typ in ('bulletList','orderedList'):
                     for item in node.get('content',[]):
                         blocks(parent,item.get('content',[]),'List Bullet' if typ=='bulletList' else 'List Number')
-                elif typ in ('blockquote','listItem'):
+                elif typ == 'taskList':
+                    for item in node.get('content', []):
+                        prefix = '☑ ' if item.get('attrs', {}).get('checked') else '☐ '
+                        first = True
+                        for child in item.get('content', []):
+                            if child.get('type') == 'paragraph':
+                                p = parent.add_paragraph()
+                                if first:
+                                    p.add_run(prefix)
+                                    first = False
+                                inline(p, child.get('content', []))
+                            else:
+                                blocks(parent, [child], list_style)
+                elif typ in ('blockquote','listItem','callout'):
                     blocks(parent,node.get('content',[]),list_style)
+                elif typ == 'pageBreak':
+                    if parent is doc:
+                        doc.add_page_break()
+                    else:
+                        parent.add_paragraph('—'*24)
+                elif typ == 'mathBlock':
+                    p = parent.add_paragraph()
+                    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                    run = p.add_run(str(attrs.get('latex') or ''))
+                    run.font.name = 'Cambria Math'
+                elif typ == 'codeBlock':
+                    p = parent.add_paragraph()
+                    code_text = ''.join(c.get('text', '') for c in node.get('content', []))
+                    run = p.add_run(code_text)
+                    run.font.name = 'Consolas'
                 elif typ == 'table':
                     rows = node.get('content',[])
                     layout = []
@@ -132,6 +180,12 @@ def export_file(kind, content):
                         target = table.cell(ri, ci)
                         if width > 1 or height > 1:
                             target = target.merge(table.cell(ri + height - 1, ci + width - 1))
+                        cell_bg = hex_color(cell.get('attrs', {}).get('backgroundColor'))
+                        if cell_bg:
+                            shd = OxmlElement('w:shd')
+                            shd.set(qn('w:val'), 'clear')
+                            shd.set(qn('w:fill'), cell_bg)
+                            target._tc.get_or_add_tcPr().append(shd)
                         blocks(target, cell.get('content', []))
                         if len(target.paragraphs)>1 and not target.paragraphs[0].text:
                             element=target.paragraphs[0]._p; element.getparent().remove(element)
@@ -162,7 +216,13 @@ def export_file(kind, content):
             used.add(name.lower()); ws=book.create_sheet(name)
             if sheet.get('freezeRows') or sheet.get('freezeCols'):
                 from openpyxl.utils import get_column_letter
-                ws.freeze_panes = get_column_letter(1 + int(sheet.get('freezeCols') or 0)) + str(1 + int(sheet.get('freezeRows') or 0))
+                try:
+                    fc = max(0, min(99, int(sheet.get('freezeCols') or 0)))
+                    fr = max(0, min(999, int(sheet.get('freezeRows') or 0)))
+                except (TypeError, ValueError):
+                    fc, fr = 0, 0
+                if fc or fr:
+                    ws.freeze_panes = get_column_letter(1 + fc) + str(1 + fr)
             for address,value in sheet.get('cells',{}).items():
                 if re.fullmatch(r'[A-Z]{1,3}[1-9][0-9]{0,5}',address):
                     if isinstance(value,str) and re.fullmatch(r'-?(?:0|[1-9]\d{0,14})(?:\.\d+)?',value) and not sheet.get('styles',{}).get(address,{}).get('textNumber'):
@@ -181,7 +241,7 @@ def export_file(kind, content):
         deck=Presentation(); deck.slide_width=Inches(13.333); deck.slide_height=Inches(7.5)
         for model in content.get('slides',[])[:200]:
             slide=deck.slides.add_slide(deck.slide_layouts[6])
-            color=model.get('color','#e8eee4').lstrip('#')
+            color=model.get('color','#eef4ff').lstrip('#')
             if re.fullmatch('[0-9a-fA-F]{6}',color):
                 slide.background.fill.solid(); slide.background.fill.fore_color.rgb=RGBColor.from_string(color)
             cover=model.get('layout')=='cover'
@@ -196,15 +256,21 @@ def export_file(kind, content):
                     if color: p.font.color.rgb = RGBColor.from_string(color)
             image=image_bytes(model.get('image'))
             if image:
+                def _pct(val, default, lo, hi):
+                    try:
+                        n = float(val)
+                        return n if math.isfinite(n) and lo <= n <= hi else default
+                    except (TypeError, ValueError):
+                        return default
                 picture = slide.shapes.add_picture(image, 0, 0)
                 # Match the browser's object-fit: contain inside the editable picture frame.
-                frame_w = max(1, round(deck.slide_width * float(model.get('imageWidth', 30)) / 100))
-                frame_h = max(1, round(deck.slide_height * float(model.get('imageHeight', 58)) / 100))
+                frame_w = max(1, round(deck.slide_width * _pct(model.get('imageWidth', 30), 30, 1, 100) / 100))
+                frame_h = max(1, round(deck.slide_height * _pct(model.get('imageHeight', 58), 58, 1, 100) / 100))
                 iw, ih = picture.image.size
-                scale = min(frame_w / iw, frame_h / ih)
+                scale = min(frame_w / max(1, iw), frame_h / max(1, ih))
                 picture.width, picture.height = max(1, round(iw * scale)), max(1, round(ih * scale))
-                picture.left = round(deck.slide_width * float(model.get('imageX', 65)) / 100 + (frame_w - picture.width) / 2)
-                picture.top = round(deck.slide_height * float(model.get('imageY', 23)) / 100 + (frame_h - picture.height) / 2)
+                picture.left = round(deck.slide_width * _pct(model.get('imageX', 65), 65, -100, 100) / 100 + (frame_w - picture.width) / 2)
+                picture.top = round(deck.slide_height * _pct(model.get('imageY', 23), 23, -100, 100) / 100 + (frame_h - picture.height) / 2)
             if model.get('notes'): slide.notes_slide.notes_text_frame.text=model['notes']
         deck.save(buf)
     else: raise ValueError('Unsupported type')
@@ -215,6 +281,7 @@ def import_word(data):
     document=Document(io.BytesIO(data))
     from docx.table import Table
     from docx.text.paragraph import Paragraph
+    image_budget = [8 * 1024 * 1024]
     def paragraphs(p):
         result=[]; texts=[]
         def flush():
@@ -228,7 +295,8 @@ def import_word(data):
                 result.append(node); texts.clear()
         for inline in p.iter_inner_content():
             runs=getattr(inline,'runs',[inline])
-            link=getattr(inline,'url',None)
+            raw_link=getattr(inline,'url',None)
+            link=raw_link if isinstance(raw_link,str) and re.match(r'^(https?://|mailto:)',raw_link.strip(),re.I) else None
             for run in runs:
                 marks=[]
                 for key,enabled in [('bold',run.bold),('italic',run.italic),('underline',run.underline),('strike',run.font.strike)]:
@@ -240,14 +308,15 @@ def import_word(data):
                     style['fontSize'] = f'{run.font.size.pt:g}pt'
                 if style:
                     marks.append({'type': 'textStyle', 'attrs': style})
-                if link: marks.append({'type':'link','attrs':{'href':link}})
+                if link: marks.append({'type':'link','attrs':{'href':link.strip()}})
                 if run.text:
                     texts.append({'type':'text','text':run.text,**({'marks':marks} if marks else {})})
                 for blip in run._r.xpath('.//a:blip'):
                     relation=blip.get(qn('r:embed'))
                     if relation and relation in document.part.related_parts:
                         image=document.part.related_parts[relation]
-                        if image.content_type in ('image/png','image/jpeg','image/gif','image/webp','image/bmp'):
+                        if image.content_type in ('image/png','image/jpeg','image/gif','image/webp','image/bmp') and len(image.blob) <= image_budget[0]:
+                            image_budget[0] -= len(image.blob)
                             flush(); result.append({'type':'image','attrs':{'src':'data:'+image.content_type+';base64,'+base64.b64encode(image.blob).decode()}})
         flush()
         return result or [para()]
@@ -363,7 +432,7 @@ def import_file(data, filename):
                       (shape.text.strip() or shape.name in ('togedoc-title', 'togedoc-subtitle')) and
                       shape.name not in ('togedoc-brand', 'togedoc-footer')]
             texts = [shape.text for shape in shapes]
-            color='#e8eee4'
+            color='#eef4ff'
             try: color='#'+str(slide.background.fill.fore_color.rgb)
             except (AttributeError,TypeError): pass
             model={'id':str(uuid4()),'title':texts[0] if texts else '','subtitle':'\n'.join(texts[1:]),'color':color,'layout':'content'}

@@ -1,4 +1,9 @@
 const shapes = {
+  'cloud-upload': '<path d="M7 17H6a4 4 0 0 1-1-7.9A7 7 0 0 1 18.5 8 4.5 4.5 0 0 1 19 17h-2M12 21V11m-4 4 4-4 4 4"/>',
+  star: '<path d="m12 2 3.1 6.5 7 .9-5.1 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5.1-5 7-.9z"/>',
+  more: '<g fill="currentColor"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></g>',
+  folder: '<path d="M3 19V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M3 10h18"/>',
+  'folder-plus': '<path d="M3 19V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M12 10v7m-3.5-3.5h7"/>',
   'standard-edit': '<path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M14 3l3 3M10 14l7.5-7.5 3 3L13 17l-4 1z"/>',
   'desktop-tools': '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/>',
   'document-agent': '<rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 3v4M1 13h3m16 0h3M8 12h1m6 0h1m-6 4h4"/>',
@@ -71,6 +76,7 @@ const shapes = {
   flag: '<path d="M5 21V4c4-3 9 3 14 0v10c-5 3-10-3-14 0"/>',
   comment: '<path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3v-3a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2Zm2 5h10M7 13h6"/>',
   rule: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="m8 12 3 3 5-6"/>',
+  refresh: '<path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/>',
   history: '<path d="M4 12a8 8 0 1 1 1.5 4.7M4 7v5h5m3-5v5l3 2"/>',
   chart: '<path d="M4 4v16h17M8 16v-4m5 4V8m5 8V5"/>',
   animation: '<path d="m16 3 1.5 3.5L21 8l-3.5 1.5L16 13l-1.5-3.5L11 8l3.5-1.5L16 3zM5 13h6M3 17h12m-9 4h4"/>',

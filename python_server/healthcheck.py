@@ -11,7 +11,8 @@ def main():
         response = connection.getresponse()
         if response.status == 503 and response.getheader('X-Togedoc-Maintenance') == '1':
             return
-        if response.status != 200 or json.loads(response.read(16384)).get('ok') is not True:
+        health = json.loads(response.read(16384)) if response.status == 200 else {}
+        if health.get('ok') is not True or health.get('selfHosted') is not True:
             raise SystemExit('Togedoc is not ready')
     finally:
         connection.close()

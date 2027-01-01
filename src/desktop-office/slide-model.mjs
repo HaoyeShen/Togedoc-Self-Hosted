@@ -1,4 +1,17 @@
 import { uuidv4 } from 'lib0/random';
+// Percentages of the slide, kept as numbers until a native format requires
+// integer coordinates. A negative origin is valid for a partially cropped pic.
+export function slideImageFrame(slide) {
+  const pct = (key, fallback, min) => {
+    const n = slide?.[key];
+    return Number.isFinite(n) && n >= min && n <= 100 ? n : fallback;
+  };
+  return {
+    imageX:pct('imageX',65,-100), imageY:pct('imageY',23,-100),
+    imageWidth:pct('imageWidth',30,1), imageHeight:pct('imageHeight',58,1),
+  };
+}
+
 export const slideShapes = {
   rect: '矩形', roundRect: '圆角矩形', ellipse: '椭圆', triangle: '三角形', diamond: '菱形', rightArrow: '右箭头',
   hexagon: '六边形', star5: '五星', chevron: '燕尾箭头', heart: '心形',
@@ -15,10 +28,10 @@ export const morphModes = { byObject: '按对象', byWord: '按词语', byChar: 
 export const slideFonts = ['Microsoft YaHei', 'PingFang SC', 'SimSun', 'Arial', 'Aptos', 'Times New Roman', 'Georgia'];
 export const slideSizes = { wide: '宽屏 16:9', standard: '标准 4:3', portrait: '竖屏 9:16', custom: '自定义尺寸' };
 export const slidePresets = {
-  sage: ['鼠尾草', '#e8eee4', '#2f513b', '#405944', '#74a284'],
+  sage: ['钴蓝雾白', '#eef4ff', '#173573', '#334155', '#5788dd'],
   business: ['商务蓝', '#eaf1fa', '#233d6a', '#344d62', '#5b84c5'],
   paper: ['暖杏汇报', '#f9efe5', '#6d412a', '#705248', '#b68355'],
-  ink: ['水墨白', '#f4f4f0', '#24342d', '#485451', '#91aa9f'],
+  ink: ['水墨白', '#f4f4f0', '#1e293b', '#475569', '#94a3b8'],
   violet: ['浅紫简报', '#f3eef8', '#473462', '#594e69', '#a889bd'],
 };
 
@@ -136,6 +149,6 @@ export function slideMediaData(data) {
 export function slideObject(type) {
   return {
     id: uuidv4(), type, x: 52, y: 55, width: 30, height: 19, rotation: 0,
-    ...(['text', 'wordart'].includes(type) ? { text: '输入文字', color: '#2f513b', size: 22, ...(type === 'wordart' ? { bold: true, shadow: true } : {}) } : { fill: '#93b59a', line: '#527158' }),
+    ...(['text', 'wordart'].includes(type) ? { text: '输入文字', color: '#173573', size: 22, ...(type === 'wordart' ? { bold: true, shadow: true } : {}) } : { fill: '#95baff', line: '#355fa9' }),
   };
 }

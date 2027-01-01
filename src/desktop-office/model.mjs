@@ -9,19 +9,20 @@ export const formats = {
 };
 
 export const limits = { sheets: 30, rows: 1000, columns: 100, slides: 200, nodes: 500 };
-export const mapColors = ['#42775b', '#507caf', '#a05a39', '#805ca2', '#8b7532', '#417d83'];
+export const mapColors = ['#2563eb', '#0284c7', '#7c3aed', '#d97706', '#e11d48', '#4f46e5'];
 export const mindLayouts = { right: '向右展开', left: '向左展开', both: '左右展开', down: '组织架构' };
 export const mindThemes = {
-  sage: { label: '鼠尾草', background: '#fafbf8', surface: '#ffffff', ink: '#344c3a' },
-  paper: { label: '暖纸', background: '#faf3e6', surface: '#fffdf8', ink: '#503f35' },
-  night: { label: '深色', background: '#213329', surface: '#2b4134', ink: '#edf5ed' },
+  cobalt: { label: '纯净蓝白', background: '#f6f8fb', surface: '#ffffff', ink: '#0f172a' },
+  sage: { label: '晴空雾白', background: '#f8fafc', surface: '#ffffff', ink: '#1e293b' },
+  paper: { label: '暖白纸张', background: '#faf6ef', surface: '#fffdf9', ink: '#3f352c' },
+  night: { label: '深空午夜', background: '#0f172a', surface: '#1e293b', ink: '#f1f5f9' },
 };
 export const mindMarkers = { star: '★', done: '✓', question: '？', alert: '！', smile: '🙂', idea: '💡', heart: '❤️' };
 export const mindShapes = { rounded: '圆角矩形', rectangle: '矩形', pill: '胶囊' };
 export const mindBorders = { solid: '实线', dashed: '虚线', dotted: '点线' };
 export const embeddedImage = value => typeof value === 'string' && value.length <= 7_000_000 &&
   /^data:image\/(png|jpe?g|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(value) ? value : '';
-export const slideThemes = ['#e8eee4', '#eaf1fa', '#f9efe5', '#f3eef8', '#fff9e8', '#ffffff'];
+export const slideThemes = ['#ffffff', '#eff6ff', '#f8fafc', '#f5f3ff', '#fefce8', '#0f172a'];
 export const slideLayouts = { cover: '封面', content: '标题与正文', statement: '重点陈述' };
 export const numberFormats = {
   '0': { label: '整数', options: { maximumFractionDigits: 0 } },
@@ -30,7 +31,7 @@ export const numberFormats = {
   '"¥"#,##0.00': { label: '人民币', options: { style: 'currency', currency: 'CNY' } },
 };
 export const wordParagraph = text => ({ type: 'paragraph', ...(text ? { content: [{ type: 'text', text }] } : {}) });
-export const validColor = (value, fallback = '#e8eee4') => /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
+export const validColor = (value, fallback = '#ffffff') => /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
 export const cleanName = (value, fallback = '未命名') => String(value ?? '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 120) || fallback;
 
 export function officeLink(value) {
@@ -182,7 +183,7 @@ export function mindBounds(nodes) {
 export const generationShapes = {
   word: '{"title":"文件名","markdown":"使用 Markdown 编写完整正文，可用标题、列表和表格"}',
   sheet: '{"title":"文件名","sheets":[{"name":"工作表名","rows":[["表头1","表头2"],["示例行",10],["合计","=SUM(B2:B2)"]]}]}',
-  slide: '{"title":"文件名","slides":[{"title":"页标题","body":"分行正文","notes":"演讲备注","layout":"cover|content|statement","color":"#e8eee4"}]}',
+  slide: '{"title":"文件名","slides":[{"title":"页标题","body":"分行正文","notes":"演讲备注","layout":"cover|content|statement","color":"#eef4ff"}]}',
   mind: '{"title":"文件名","root":{"label":"中心主题","children":[{"label":"一级分支","children":[{"label":"子主题"}]}]}}',
 };
 

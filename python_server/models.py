@@ -33,7 +33,10 @@ def _xml_children(parent, nodes):
         else:
             text_node = None
             kind = node["type"]
-            if kind not in _schema["attrs"] and kind not in {"pageBreak", "footnote", "endnote", "wordBlock", "wordReference"}:
+            if kind not in _schema["attrs"] and kind not in {
+                "pageBreak", "footnote", "endnote", "wordBlock", "wordReference",
+                "taskList", "taskItem", "callout", "mathInline", "mathBlock",
+            }:
                 raise ValueError("Unsupported Word node: " + kind)
             attrs = {key: value for key, value in {**_schema["attrs"].get(kind, {}), **node.get("attrs", {})}.items()
                      if value is not None}

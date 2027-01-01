@@ -1,4 +1,5 @@
 // Event delegation also covers menus and editor tools mounted after startup.
+const menus = '.studio-popup,[role="menu"],[role="listbox"],.file-menu,.library-popup,.lang-menu,.team-dropdown';
 const targets = 'button, [role="button"], [role="menuitem"], [role="tab"], input:is([type="submit"],[type="button"],[type="reset"]), [data-tip], .office-icon-control[title]';
 const hint = document.createElement('div');
 hint.id = 'togedoc-button-hint';
@@ -44,7 +45,9 @@ function dismiss() {
 function schedule(el, delay) {
   if (el === active) return;
   dismiss();
-  if (!el) return;
+  // A menu row already carries its label. Repeating it as a tooltip hides
+  // the next choice, especially when a touch menu sets keyboard focus.
+  if (!el || el.closest(menus)) return;
   const message = description(el);
   if (!message) return;
   active = el;
@@ -58,7 +61,7 @@ function schedule(el, delay) {
     el.title = '';
   }
   timer = setTimeout(() => {
-    if (!el.isConnected || !el.getClientRects().length) return dismiss();
+    if (!el.isConnected || !el.getClientRects().length || document.querySelector('.studio-popup,.workspace-menu')) return dismiss();
     hint.textContent = message;
     (el.closest('dialog[open]') || document.body).append(hint);
     if (topLayer) hint.showPopover();
@@ -70,7 +73,8 @@ function schedule(el, delay) {
     hint.style.top = y + 'px';
     const ids = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
     el.setAttribute('aria-describedby', [...new Set([...ids, hint.id])].join(' '));
-    changes.observe(document.body, {childList:true, subtree:true});
+    for (let scope=el.parentElement; scope; scope=scope.parentElement)
+      changes.observe(scope, {childList:true});
   }, delay);
 }
 
@@ -87,6 +91,7 @@ document.addEventListener('focusout', event => {
   if (active && control(event.target) === active) dismiss();
 });
 document.addEventListener('keydown', event => { if (event.key === 'Escape') dismiss(); }, true);
+document.addEventListener('contextmenu', dismiss, true);
 document.addEventListener('pointerdown', dismiss, true);
 document.addEventListener('click', dismiss, true);
 document.addEventListener('scroll', dismiss, true);

@@ -8,7 +8,7 @@ export function drawInk(host, onInsert) {
   canvas.height = 490;
   const pen = field('input', '画笔颜色');
   pen.type = 'color';
-  pen.value = '#315e46';
+  pen.value = '#1e40af';
   const width = field('input', '画笔粗细', '5');
   Object.assign(width, { type: 'range', min: '2', max: '24' });
   const apply = action('插入笔迹', () => {

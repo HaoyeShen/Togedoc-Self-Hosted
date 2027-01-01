@@ -16,7 +16,7 @@ export function ShareModal({
   notify: (message: string, error?: boolean) => void;
   onClose: () => void;
 }) {
-  const [role, setRole] = useState("edit"),
+  const [role, setRole] = useState("view"),
     [links, setLinks] = useState<any[]>([]),
     [busy, setBusy] = useState(false);
   const load = useCallback(
@@ -36,9 +36,13 @@ export function ShareModal({
         ...(file ? { fileId: file.id } : { teamId }),
         role,
       });
-      await copy(window.location.origin + link.path);
-      notify("邀请链接已复制，有效期 7 天");
       await load();
+      try {
+        await copy(window.location.origin + link.path);
+        notify("邀请链接已复制，有效期 7 天");
+      } catch {
+        notify("邀请链接已创建，请在下方列表中点击「复制」");
+      }
     } catch (e) {
       notify((e as Error).message, true);
     } finally {
@@ -54,6 +58,7 @@ export function ShareModal({
           : "通过邀请链接加入团队空间，共享团队文件。"
       }
       onClose={onClose}
+      dismissible={!busy}
     >
       <div className="share-illustration">
         <Avatar name="我" size={40} />
@@ -67,11 +72,11 @@ export function ShareModal({
       <div className="share-permission">
         <div>
           <b>受邀成员的权限</b>
-          <small>接受邀请需要登录账号</small>
+          <small>{role === "edit" ? "对方可以修改并保存此内容" : "对方只能查看，不能修改"} · 接受邀请需要登录账号</small>
         </div>
-        <select value={role} onChange={(e) => setRole(e.target.value)}>
-          <option value="edit">可以编辑</option>
+        <select aria-label="受邀成员的权限" value={role} onChange={(e) => setRole(e.target.value)}>
           <option value="view">仅可查看</option>
+          <option value="edit">可以编辑</option>
         </select>
       </div>
       <button className="primary full" onClick={create} disabled={busy}>

@@ -6,9 +6,11 @@ import { join } from 'node:path';
 export const sevenDays = 7 * 24 * 60 * 60 * 1000;
 let directory = process.env.TOGEDOC_TEAM_STATE_DIR || join(homedir(), '.togedoc-harness-community', 'team-sessions');
 let systemStorage;
+let canStore = () => true;
 let lastCleanup = 0;
 
-export function useDesktopSessionStorage(profilePath, storage) {
+export function useDesktopSessionStorage(profilePath, storage, available = () => true) {
+  canStore = available;
   directory = join(profilePath, 'team-sessions');
   systemStorage = storage;
 }
@@ -43,6 +45,7 @@ async function cleanOldRecords() {
   }
 }
 export async function remember(origin, token, { cookie, user, expiresAt }) {
+  if (!canStore()) throw Error('Operating system secure storage is unavailable');
   const name = recordName(origin, token);
   const text = JSON.stringify({ name, cookie, user, expiresAt });
   const bytes = systemStorage ? await systemStorage.encryptStringAsync(text) : encryptLocal(text, token, name);
@@ -51,14 +54,28 @@ export async function remember(origin, token, { cookie, user, expiresAt }) {
   await cleanOldRecords().catch(() => {});
 }
 export async function recall(origin, token) {
+  if (!canStore()) return null;
   const name = recordName(origin, token);
   let data;
   try { data = await readFile(join(directory, name)); }
   catch (e) { if (e.code === 'ENOENT') return null; throw e; }
-  const text = systemStorage ? (await systemStorage.decryptStringAsync(data)).result : decryptLocal(data, token, name);
-  const record = JSON.parse(text);
-  if (record.name !== name || !record.user?.id || !record.cookie?.startsWith('togedoc_session=')) return null;
-  return record;
+  try {
+    const text = systemStorage
+      ? (typeof systemStorage.decryptStringAsync === 'function'
+          ? (await systemStorage.decryptStringAsync(data)).result
+          : systemStorage.decryptString(data))
+      : decryptLocal(data, token, name);
+    const record = JSON.parse(text);
+    if (record.name !== name || !record.user?.id || !record.cookie?.startsWith('togedoc_session=')) {
+      await forget(origin, token).catch(() => {});
+      return null;
+    }
+    return record;
+  } catch {
+    // Corrupted or non-decryptable (e.g. DPAPI key rotation) session: clear cleanly so caller re-authenticates with 401.
+    await forget(origin, token).catch(() => {});
+    return null;
+  }
 }
 export function forget(origin, token) {
   return rm(join(directory, recordName(origin, token)), { force: true });

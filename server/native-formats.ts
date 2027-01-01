@@ -131,7 +131,7 @@ export async function importFile(
           id: crypto.randomUUID(),
           title: blocks[0] || `第 ${i + 1} 页`,
           subtitle: blocks.slice(1).join("\n\n"),
-          color: color ? "#" + color : "#e8eee4",
+          color: color ? "#" + color : "#eef4ff",
           layout: i === 0 ? "cover" : "content",
         };
       }),

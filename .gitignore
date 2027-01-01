@@ -49,3 +49,8 @@ coverage/
 .vscode/
 harness/THIRD-PARTY-NOTICES.txt
 *.tar.xz
+
+# Native system installers
+*.pkg
+*.deb
+*.run

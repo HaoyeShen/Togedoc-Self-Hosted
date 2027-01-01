@@ -19,13 +19,11 @@
 [data-theme] :is(.office-document-head,.office-editor-toolbar,.workspace-header,.composer-wrap,.office-library,.sheet-formula-bar) { background:var(--well); }
 [data-theme] :is(.document-nav[aria-current="page"],.document-nav[aria-pressed="true"],.inspector-tabs button[aria-selected="true"],.office-icon-action[aria-pressed="true"],.office-button[aria-pressed="true"],.office-file-filter[aria-pressed="true"],.provider-icon,.value-chip) { color:var(--accent-bright); background:var(--selection); border-color:var(--border); }
 [data-theme] :is(.office-button.primary,.team-primary,.send-button) { color:white; background:var(--accent); border-color:var(--accent); }
-[data-theme="blue"] .brand img { filter:hue-rotate(78deg) saturate(1.4); }
 [data-theme] :is(.document-nav.active,.document-nav:hover,.session-open[aria-current="page"],.sidebar-settings:hover,.chat-starters button:hover) { color:var(--accent-bright); background:var(--selection); }
 
 
 [data-theme] :is(.app-shell,.workspace-scroll,.team-workspace,.composer-wrap,.chat-dock,.chat-empty,.office-library) { background-color:var(--well); color:var(--ink); }
 [data-theme] :is(.team-auth-intro,.team-hero,.office-library-header) { background:linear-gradient(110deg,var(--surface),var(--selection)); border-color:var(--border); }
-[data-theme="blue"] :is(.team-art,.office-hero-art) { filter:grayscale(1) sepia(.6) hue-rotate(168deg) saturate(2.5); }
 [data-theme] :is(.team-picker,.team-button,.team-dialog,.team-panel,.team-file,.team-create-tile,.office-create-card,.office-file-list,.composer,.provider-card,.office-input,.team-field input,.office-ribbon-sections,.office-icon-control,.office-icon-action) { border-color:var(--border); }
 [data-theme] :is(.project-picker,.team-count,.team-format,.office-format,.message-avatar,.team-avatar,.office-file-count,.team-list-head,.sheet-tabs,.office-ribbon-row,.team-location:has(:checked),.message-agent-edits,.message-file,.chat-document[aria-pressed=true]) { background:var(--selection); color:var(--accent-bright); border-color:var(--border); }
 [data-theme] :is(.team-button:not(.team-primary):hover,.team-file:hover,.team-create-tile:hover,.team-filter:hover,.office-create-card:hover,.office-file-filter:hover,.office-button:not(.primary):hover,.office-icon-action:hover,.office-ribbon-section:hover,.office-icon-control:hover,.office-file-row:hover,.icon-button:hover,.project-picker:hover,.provider-card:hover) { background:var(--selection); color:var(--accent-bright); border-color:var(--outline); }
@@ -34,13 +32,13 @@
 [data-theme] :is(.team-primary:hover,.new-file:hover,.send-button:hover,.primary-button:hover,.office-button.primary:hover) { background:var(--accent-bright); color:white; }
 [data-theme] :is(.office-ribbon-section,.office-icon-action,.office-icon-control,.team-text-button,.team-hero-copy,.team-auth-intro p,.team-picker,.message-file) { color:var(--theme-secondary); }
 
-.cloud-storage { display:grid; gap:5px; margin:6px 12px; padding:8px 0; color:var(--theme-secondary,#42594c); font-size:12px; line-height:1.4; }
+.cloud-storage { display:grid; gap:5px; margin:6px 12px; padding:8px 0; color:var(--theme-secondary,#475569); font-size:12px; line-height:1.4; }
 .cloud-storage > div { display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
 .cloud-storage strong { font-size:13px; }
-.cloud-storage progress { display:block; width:100%; height:6px; appearance:none; border:0; overflow:hidden; border-radius:8px; background:var(--ui-border,var(--border,#dce6de)); }
-.cloud-storage progress::-webkit-progress-bar { background:var(--ui-border,var(--border,#dce6de)); }
-.cloud-storage progress::-webkit-progress-value { background:var(--green,#47785d); border-radius:8px; }
-.cloud-storage progress::-moz-progress-bar { background:var(--green,#47785d); }
+.cloud-storage progress { display:block; width:100%; height:6px; appearance:none; border:0; overflow:hidden; border-radius:8px; background:var(--ui-border,var(--border,#e2e8f0)); }
+.cloud-storage progress::-webkit-progress-bar { background:var(--ui-border,var(--border,#e2e8f0)); }
+.cloud-storage progress::-webkit-progress-value { background:var(--palette-brand,#2563eb); border-radius:8px; }
+.cloud-storage progress::-moz-progress-bar { background:var(--palette-brand,#2563eb); }
 .cloud-storage[hidden] { display:none; }
 [data-theme] .session-item.active { background:var(--selection); }
 [data-theme] .local-status > span { background:var(--accent); }
@@ -61,7 +59,7 @@
 [data-theme] :is(.office-button.primary,.primary,.team-button.team-primary,.send-button,.new-file,.primary-button):hover {background:var(--palette-hover);border-color:var(--palette-hover);color:var(--palette-on-hover);}
 [data-theme] :focus-visible {outline-color:var(--palette-link);}
 [data-theme] ::selection {background:var(--palette-selected);color:var(--palette-ink);}
-[data-theme] .office-word-page, [data-theme] .word-paper {color:#17201c;color-scheme:light;}
+[data-theme] .office-word-page, [data-theme] .word-paper {color:#0f172a;color-scheme:light;}
 
 @media (min-width:761px) {
   #app.sidebar-collapsed {--nav-track:0px;}
@@ -80,10 +78,10 @@
 
 /* File categories keep their identities across interface themes. */
 :is(.file-icon,.office-format,.team-format).word {--file-hue:#125ac8;--file-night:#8db7ff}
-:is(.file-icon,.office-format,.team-format).sheet {--file-hue:#087745;--file-night:#80dda4}
+:is(.file-icon,.office-format,.team-format).sheet {--file-hue:#376cb1;--file-night:#9ecaff}
 :is(.file-icon,.office-format,.team-format).slide {--file-hue:#b54415;--file-night:#ffac82}
 :is(.file-icon,.office-format,.team-format).mind {--file-hue:#7943bc;--file-night:#cc9efb}
-:is(.file-icon,.office-format,.team-format).board {--file-hue:#08787c;--file-night:#73d7d5}
+:is(.file-icon,.office-format,.team-format).board {--file-hue:#0c73b7;--file-night:#7dcdff}
 :is(.file-icon,.office-format,.team-format).python {--file-hue:#8e6000;--file-night:#f6cd62}
 :is(.file-icon,.office-format,.team-format).folder {--file-hue:#92622c;--file-night:#ebbd84}
 :root[data-theme] :is(.file-icon,.office-format,.team-format):is(.word,.sheet,.slide,.mind,.board,.python,.folder) {

@@ -1,8 +1,10 @@
 import asyncio
 import json
 import logging
+import os
 import time
 import sqlite3
+from .keys import SESSION_CLAIMS_KEY, SESSION_KEY, USER_KEY
 from .quota import FULL
 from dataclasses import dataclass, field
 
@@ -11,6 +13,14 @@ from pycrdt import Doc
 
 from .db import encode, now, uid
 from .models import make_doc, serialize
+
+
+def _autosave_debounce_seconds():
+    try:
+        ms = int(os.getenv('TOGEDOC_AUTOSAVE_DEBOUNCE_MS', '180'))
+    except ValueError:
+        ms = 180
+    return max(0.0, min(ms, 10000) / 1000.0)
 
 
 def varuint(value):
@@ -130,6 +140,9 @@ class Room:
     dirty: bool = False
     save_clients: set = field(default_factory=set)
     sessions: dict = field(default_factory=dict)
+    approx_size: int = 0
+    auto_save_task: asyncio.Task | None = None
+    pending_user: str | None = None
 
     def active(self, ws):
         session = self.sessions.get(ws)
@@ -151,8 +164,82 @@ class Collaboration:
             doc = Doc() if file['ystate'] else make_doc(file['type'], json.loads(file['content']))
             if file['ystate']:
                 doc.apply_update(file['ystate'])
-            self.rooms[file['id']] = Room(file, doc)
+                approx = len(file['ystate'])
+            else:
+                approx = len(doc.get_update())
+            self.rooms[file['id']] = Room(file, doc, approx_size=approx)
         return self.rooms[file['id']]
+
+    def _cancel_autosave(self, room):
+        task = room.auto_save_task
+        room.auto_save_task = None
+        if task is not None and not task.done():
+            task.cancel()
+
+    def _schedule_autosave(self, room, user):
+        room.pending_user = user
+        self._cancel_autosave(room)
+        delay = _autosave_debounce_seconds()
+        if delay <= 0:
+            return False
+
+        async def _flush_later():
+            try:
+                await asyncio.sleep(delay)
+                if room.auto_save_task is asyncio.current_task():
+                    room.auto_save_task = None
+                await self._flush_autosave(room)
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logging.exception('Debounced auto-save failed')
+                await self.evict(room.file['id'])
+
+        room.auto_save_task = asyncio.create_task(_flush_later())
+        return True
+
+    async def _flush_autosave(self, room, *, require_editor=True):
+        if self.rooms.get(room.file['id']) is not room:
+            return
+        if not room.dirty or not room.file.get('auto_save'):
+            return
+        user = room.pending_user or room.file['owner_id']
+        was_dirty = room.dirty
+        quota_full = False
+        label = '自动保存' if time.monotonic() - room.last_version > 120 else None
+        try:
+            self.save(room, user, version=label, require_editor=require_editor)
+            if label:
+                room.last_version = time.monotonic()
+        except AccessRevoked:
+            await self._disconnect([room], user)
+            return
+        except FileUnavailable:
+            await self.evict(room.file['id'])
+            return
+        except sqlite3.IntegrityError as exc:
+            if str(exc) != FULL:
+                raise
+            if label:
+                try:
+                    self.save(room, user, version=None, require_editor=require_editor)
+                except AccessRevoked:
+                    await self._disconnect([room], user)
+                    return
+                except FileUnavailable:
+                    await self.evict(room.file['id'])
+                    return
+                except sqlite3.IntegrityError as inner:
+                    if str(inner) != FULL:
+                        raise
+                    quota_full = True
+            else:
+                quota_full = True
+        if self.rooms.get(room.file['id']) is room:
+            if quota_full:
+                await self.status(room, ack=6)
+            elif room.dirty != was_dirty:
+                await self.status(room)
 
     async def broadcast(self, room, message):
         await asyncio.gather(*(room.send(ws, message) for ws in list(room.clients)), return_exceptions=True)
@@ -188,6 +275,8 @@ class Collaboration:
                 self.db.insert('versions', dict(id=uid(), file_id=room.file['id'], user_id=user,
                     label=version, ystate=changes['ystate'], content=changes['content'], created_at=now()))
         room.file.update({**fresh, **changes})
+        if 'ystate' in changes:
+            room.approx_size = len(changes['ystate'])
         if should_clear_dirty:
             room.dirty = False
 
@@ -240,6 +329,7 @@ class Collaboration:
                 del room.sessions[ws]
             closing.extend(matches)
             if matches and preserve_drafts and room.dirty:
+                self._cancel_autosave(room)
                 try:
                     self.save(room, room.file['owner_id'], version='账号会话变更前保存', require_editor=False)
                 except Exception:
@@ -250,11 +340,12 @@ class Collaboration:
     async def evict(self, file_id):
         room = self.rooms.pop(file_id, None)
         if room:
+            self._cancel_autosave(room)
             room.sessions.clear()
             await asyncio.gather(*(ws.close(code=4001, message='文档已更新，请刷新'.encode()) for ws in list(room.clients)), return_exceptions=True)
 
     async def handle(self, request):
-        user = request['user']['id']
+        user = request[USER_KEY]['id']
         key = request.match_info['id']
         file = self.db.one('SELECT id,team_id,deleted,type,engine FROM files WHERE id=?', (key,))
         if not self.permission(file, user) or file['type'] == 'folder' or file['engine'] != 'native':
@@ -271,7 +362,7 @@ class Collaboration:
             await ws.close(code=4003, message='请重新登录'.encode())
             return ws
         room = self.room(file)
-        session = SocketSession(user, request['session_key'], request['session_claims']['exp'])
+        session = SocketSession(user, request[SESSION_KEY], request[SESSION_CLAIMS_KEY]['exp'])
         room.clients[ws] = set()
         room.sessions[ws] = session
         try:
@@ -284,7 +375,7 @@ class Collaboration:
         return ws
 
     async def sync(self, request, room, ws):
-        file, user = room.file, request['user']['id']
+        file, user = room.file, request[USER_KEY]['id']
         if request.query.get('save') == '1':
             room.save_clients.add(ws)
             await self.status(room, ws)
@@ -305,7 +396,7 @@ class Collaboration:
             if self.user_id(request) != user:
                 await ws.close(code=4003, message='请重新登录'.encode())
                 break
-            fresh = self.db.one('SELECT * FROM files WHERE id=?', (file['id'],))
+            fresh = self.db.one('SELECT id,team_id,deleted,type,engine FROM files WHERE id=?', (file['id'],))
             permission = self.permission(fresh, user)
             if not permission or fresh['type'] == 'folder' or fresh['engine'] != 'native':
                 await ws.close(code=4003, message='权限已撤销'.encode())
@@ -322,65 +413,37 @@ class Collaboration:
                             raise ProtocolError('Invalid state vector') from exc
                         await room.send(ws, b'\x00\x01' + buffer(delta))
                     elif subtype in (1, 2) and permission == 'edit':
-                        before = room.doc.get_update()
+                        near_limit = room.approx_size + len(data) > MAX_DOC_STATE - 256 * 1024
+                        before = room.doc.get_update() if near_limit else None
+                        applied = []
+                        sub = room.doc.observe(lambda event: applied.append(len(event.update)))
                         try:
                             room.doc.apply_update(data)
                         except (ValueError, RuntimeError) as exc:
                             raise ProtocolError('Invalid update') from exc
-                        state = room.doc.get_update()
-                        if len(state) > MAX_DOC_STATE:
-                            rebuilt = Doc()
-                            rebuilt.apply_update(before)
-                            room.doc = rebuilt
-                            await ws.close(code=1009, message='文档超过大小上限'.encode())
-                            break
-                        if state != before:
+                        finally:
+                            room.doc.unobserve(sub)
+                        changed_doc = bool(applied)
+                        if near_limit and changed_doc:
+                            state = room.doc.get_update()
+                            if len(state) > MAX_DOC_STATE:
+                                rebuilt = Doc()
+                                rebuilt.apply_update(before)
+                                room.doc = rebuilt
+                                await ws.close(code=1009, message='文档超过大小上限'.encode())
+                                break
+                            room.approx_size = len(state)
+                        elif changed_doc:
+                            room.approx_size += sum(applied)
+                        if changed_doc:
                             was_dirty = room.dirty
                             room.dirty = True
-                            quota_full = False
-                            if room.file['auto_save']:
-                                label = '自动保存' if time.monotonic() - room.last_version > 120 else None
-                                try:
-                                    self.save(room, user, version=label)
-                                    if label: room.last_version = time.monotonic()
-                                except AccessRevoked:
-                                    rebuilt = Doc()
-                                    rebuilt.apply_update(before)
-                                    room.doc = rebuilt
-                                    room.dirty = was_dirty
-                                    await ws.close(code=4003, message='权限已撤销'.encode())
-                                    break
-                                except FileUnavailable:
-                                    await self.evict(file['id'])
-                                    break
-                                except sqlite3.IntegrityError as exc:
-                                    if str(exc)!=FULL: raise
-                                    if label:
-                                        # Allow saving document content even if an automatic snapshot hits the quota.
-                                        try:
-                                            self.save(room, user, version=None)
-                                        except AccessRevoked:
-                                            rebuilt = Doc()
-                                            rebuilt.apply_update(before)
-                                            room.doc = rebuilt
-                                            room.dirty = was_dirty
-                                            await ws.close(code=4003, message='权限已撤销'.encode())
-                                            break
-                                        except FileUnavailable:
-                                            await self.evict(file['id'])
-                                            break
-                                        except sqlite3.IntegrityError as inner:
-                                            if str(inner)!=FULL: raise
-                                            quota_full = True
-                                    else:
-                                        quota_full = True
-                            if self.rooms.get(file['id']) is room:
-                                await self.broadcast(room, b'\x00\x02' + buffer(data))
-                            if self.rooms.get(file['id']) is room:
-                                if quota_full:
-                                    await self.status(room, ack=6)
-                                elif room.dirty != was_dirty:
-                                    await self.status(room)
+                            flush_now = room.file['auto_save'] and not self._schedule_autosave(room, user)
+                            await self.broadcast(room, b'\x00\x02' + buffer(data))
+                            if flush_now:
+                                await self._flush_autosave(room)
+                            elif self.rooms.get(file['id']) is room and room.dirty != was_dirty:
+                                await self.status(room)
                 elif kind == 4:
                     command = reader.integer()
                     if command == 0:
@@ -402,6 +465,7 @@ class Collaboration:
                             if str(exc)!=FULL: raise
                             await self.status(room, ws, 6)
                             continue
+                        self._cancel_autosave(room)
                         if self.rooms.get(file['id']) is room:
                             await self.status(room)
                             await self.status(room, ws, command)
@@ -427,7 +491,7 @@ class Collaboration:
                             else:
                                 if 'user' in state:
                                     details = state['user'] if isinstance(state['user'], dict) else {}
-                                    state['user'] = {**details, 'id': user, 'name': request['user']['name']}
+                                    state['user'] = {**details, 'id': user, 'name': request[USER_KEY]['name']}
                                 room.awareness[client_id] = state
                                 room.owners[client_id] = ws
                                 room.clients[ws].add(client_id)
@@ -464,8 +528,22 @@ class Collaboration:
                 room.clocks.pop(client_id, None)
             await self.broadcast(room, packet)
         if not room.clients and self.rooms.get(room.file['id']) is room:
+            if room.auto_save_task is not None and room.dirty and room.file.get('auto_save'):
+                self._cancel_autosave(room)
+                try:
+                    await self._flush_autosave(room, require_editor=False)
+                except Exception:
+                    logging.exception('Could not flush pending auto-save on room close')
+            self._cancel_autosave(room)
             self.rooms.pop(room.file['id'], None)
 
     async def close(self):
+        for room in list(self.rooms.values()):
+            if room.auto_save_task is not None and room.dirty and room.file.get('auto_save'):
+                self._cancel_autosave(room)
+                try:
+                    await self._flush_autosave(room, require_editor=False)
+                except Exception:
+                    logging.exception('Could not flush pending auto-save during shutdown')
         for file_id in list(self.rooms):
             await self.evict(file_id)

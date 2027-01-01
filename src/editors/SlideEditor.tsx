@@ -27,13 +27,13 @@ const pictureControls = [
 ] as const;
 
 const colors = [
-  "#e8eee4",
-  "#f3eee5",
-  "#e4ebf3",
-  "#ede5ef",
-  "#f4e3de",
   "#ffffff",
-  "#d9e7dc",
+  "#eff6ff",
+  "#f8fafc",
+  "#f5f3ff",
+  "#fef3c7",
+  "#0f172a",
+  "#e0f2fe",
 ];
 export default function SlideEditor({
   doc,
@@ -249,7 +249,7 @@ export default function SlideEditor({
           />
         </>
       )}
-      {data.image && (
+      {typeof data.image === "string" && /^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/=]+$/i.test(data.image) && (
         <img className="slide-image" style={{
           left: (data.imageX ?? 65) + "%", top: (data.imageY ?? 23) + "%",
           width: (data.imageWidth ?? 30) + "%", height: (data.imageHeight ?? 58) + "%",
@@ -302,9 +302,9 @@ export default function SlideEditor({
           <MoveDown size={16} />
         </button>
         <i />
-        <FontColor label="标题字色" value={data.titleColor} fallback="#456236" disabled={!editable}
+        <FontColor label="标题字色" value={data.titleColor} fallback="#0f172a" disabled={!editable}
           onChange={(color) => color ? slide.set("titleColor", color) : slide.delete("titleColor")} />
-        <FontColor label="正文字色" value={data.bodyColor} fallback="#526456" disabled={!editable}
+        <FontColor label="正文字色" value={data.bodyColor} fallback="#475569" disabled={!editable}
           onChange={(color) => color ? slide.set("bodyColor", color) : slide.delete("bodyColor")} />
         <span className="toolbar-spacer" /><label>自动换页 <select aria-label="自动换页间隔" value={seconds} onChange={e=>setSeconds(Number(e.target.value))}><option value={0}>手动</option>{[3,5,10,20].map(n=><option value={n} key={n}>{n} 秒</option>)}</select></label>
         <button className="present-button" onClick={() => setPresent(true)}>

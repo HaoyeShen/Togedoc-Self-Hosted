@@ -3,11 +3,15 @@ import "./components/text-menu.css";
 import ReactDOM from "react-dom/client";
 import { createBrowserRouter, RouterProvider } from "react-router-dom";
 import App from "./App";
+import { I18nProvider } from "./i18n";
 import "./styles.css";
 import "./mobile.css";
 import "./themes.css";
 import "./components/control-surfaces.css";
 import "./components/workspace-motion.css";
+import "./polish.css";
+import "./components/studio-motion.css";
+import "./components/studio-controls.css";
 import "./components/button-hints.mjs";
 // Safari can resize only the visual viewport while the software keyboard is open.
 const viewport = window.visualViewport;
@@ -28,5 +32,7 @@ if (viewport) {
 }
 const router = createBrowserRouter([{ path: "*", element: <App /> }]);
 ReactDOM.createRoot(document.getElementById("root")!).render(
-  <RouterProvider router={router} />,
+  <I18nProvider>
+    <RouterProvider router={router} />
+  </I18nProvider>,
 );

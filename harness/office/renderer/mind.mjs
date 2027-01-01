@@ -5,9 +5,9 @@ import { glyph } from './icons.mjs';
 
 const svgNS = 'http://www.w3.org/2000/svg';
 
-export function mindEditor(host, file, save, toast) {
+export function mindEditor(host, file, save, toast, context) {
   let nodes = file.content.nodes;
-  let selected = nodes.find(node => node.parent === null).id;
+  let selected = (nodes.find(node => node.parent === null) ?? nodes[0])?.id;
   let zoom = 1;
   const collapsed = new Set();
   const tools = el('div', 'office-editor-toolbar');
@@ -25,21 +25,24 @@ export function mindEditor(host, file, save, toast) {
   host.append(tools, viewport, outline);
   const name = field('input', '主题名称');
   name.maxLength = 180;
-  const color = iconColor('palette', '主题颜色', '#42775b');
+  const color = iconColor('palette', '主题颜色', '#2563eb');
   const zoomSelect = iconSelect('zoom', '导图缩放', [['0', '适合画布'], ['0.5', '50%'], ['0.75', '75%'], ['1', '100%'], ['1.25', '125%'], ['1.5', '150%']], '1');
   const add = iconAction('branch', '添加子主题', () => addNode(current()));
   const sibling = iconAction('sibling', '添加同级主题', () => addNode(nodes.find(node => node.id === current().parent)));
   const remove = iconAction('remove', '删除分支', () => {
     const node = current();
-    if (node.parent === null || !confirm('删除「' + node.label + '」及其子主题？')) return;
-    const descendants = subtree(node.id);
-    nodes = nodes.filter(item => !descendants.has(item.id));
-    if (file.content.relations) file.content.relations = file.content.relations.filter(relation => !descendants.has(relation.from) && !descendants.has(relation.to));
-    for (const id of descendants) collapsed.delete(id);
-    selected = node.parent;
-    file.content.nodes = nodes;
-    save();
-    renderCanvas();
+    if (node.parent === null) return;
+    editDialog(host, '删除「' + node.label + '」及其子主题？', [], () => {
+      if (node.parent === null || !nodes.some(item => item.id === node.id)) return;
+      const descendants = subtree(node.id);
+      nodes = nodes.filter(item => !descendants.has(item.id));
+      if (file.content.relations) file.content.relations = file.content.relations.filter(relation => !descendants.has(relation.from) && !descendants.has(relation.to));
+      for (const id of descendants) collapsed.delete(id);
+      selected = node.parent;
+      file.content.nodes = nodes;
+      save();
+      renderCanvas();
+    }, '删除');
   });
   const folding = iconAction('collapse', '折叠所选分支', () => {
     if (!collapsed.delete(selected)) collapsed.add(selected);
@@ -56,8 +59,11 @@ export function mindEditor(host, file, save, toast) {
     if (outline.hidden) buttons.get(selected)?.scrollIntoView({ block: 'center', inline: 'center' });
     else outline.querySelector('input')?.focus();
   });
+  const findTopicBtn = iconAction('search', '查找主题', findTopic);
+  const exportMdBtn = iconAction('notes', '导出 Markdown 大纲 (.md)', exportMindMarkdown);
+  const exportSvgBtn = iconAction('image', '导出 SVG 矢量图 (.svg)', exportMindSvg);
   const layout = iconSelect('layout', '导图结构', Object.entries(mindLayouts), 'right');
-  const theme = iconSelect('palette', '导图主题', Object.entries(mindThemes).map(([id, styles]) => [id, styles.label]), 'sage');
+  const theme = iconSelect('palette', '导图主题', Object.entries(mindThemes).map(([id, styles]) => [id, styles.label]), 'cobalt');
   const marker = iconSelect('flag', '主题标记', [
     ['', '无标记'], ['star', '星标'], ['done', '已完成'], ['question', '问题'], ['alert', '重点'], ['smile', '微笑'], ['idea', '灵感'], ['heart', '爱心'],
   ], '');
@@ -96,11 +102,13 @@ export function mindEditor(host, file, save, toast) {
   }, toast);
   const insertImage = iconAction('image', '插入主题图片', () => { pendingImage = selected; image.click(); });
   const imagePreview = iconAction('zoom', '预览主题图片', () => {
+    const src = current().image;
+    if (!embeddedImage(src)) return;
     const modal = el('dialog', 'office-edit-dialog mind-image-preview');
     modal.setAttribute('aria-label', '主题图片');
     const picture = el('img');
     picture.alt = current().label;
-    picture.src = current().image;
+    picture.src = src;
     modal.append(iconAction('close', '关闭图片预览', () => modal.close()), picture);
     modal.addEventListener('close', () => modal.remove(), { once: true });
     host.append(modal);
@@ -120,7 +128,7 @@ export function mindEditor(host, file, save, toast) {
   });
   outlineControl.setAttribute('aria-pressed', 'false');
   toolPages(tools, [
-    ['主题与分支', 'branch', toolGroup(add, sibling, remove, move), toolGroup(folding, expand)],
+    ['主题与分支', 'branch', toolGroup(add, sibling, remove, move), toolGroup(folding, expand, findTopicBtn)],
     ['标记与关系', 'flag', toolGroup(marker.control, annotations, relation, summary, frame)],
     ['结构与样式', 'layout', toolGroup(layout.control, theme.control, color.control, details,
       iconAction('palette', '编辑画布底色', editBackground)),
@@ -130,9 +138,85 @@ export function mindEditor(host, file, save, toast) {
         renderCanvas();
         viewport.scrollTo(0, 0);
       }))],
-    ['视图', 'outline', toolGroup(outlineControl, zoomSelect.control, fitButton, center)],
+    ['视图', 'outline', toolGroup(outlineControl, zoomSelect.control, fitButton, center, exportMdBtn, exportSvgBtn)],
     ['图片', 'image', toolGroup(insertImage, imagePreview, removeImage, image)],
   ], name);
+
+  function findTopic() {
+    const q = field('input', '关键词', '');
+    editDialog(host, '查找主题', [['主题关键词', q]], () => {
+      const keyword = q.value.trim().toLowerCase();
+      if (!keyword) return '请输入关键词。';
+      const hit = nodes.find(n => (n.label || '').toLowerCase().includes(keyword));
+      if (!hit) return '未找到匹配的主题。';
+      selected = hit.id;
+      for (let p = nodes.find(item => item.id === hit.parent); p; p = nodes.find(item => item.id === p.parent)) {
+        collapsed.delete(p.id);
+      }
+      renderCanvas();
+      buttons.get(hit.id)?.scrollIntoView({ block: 'center', inline: 'center' });
+      toast(`已定位到「${hit.label}」。`);
+    }, '查找并定位');
+  }
+
+  function exportMindMarkdown() {
+    const byParent = new Map();
+    for (const node of nodes) {
+      const list = byParent.get(node.parent) ?? [];
+      list.push(node);
+      byParent.set(node.parent, list);
+    }
+    const lines = [];
+    const walk = (parentId, depth) => {
+      for (const n of byParent.get(parentId) ?? []) {
+        if (depth === 0) lines.push('# ' + (n.label || '中心主题'));
+        else lines.push('  '.repeat(depth - 1) + '- ' + (n.label || '未命名主题') + (n.note ? ` — ${n.note}` : ''));
+        walk(n.id, depth + 1);
+      }
+    };
+    walk(null, 0);
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    const filename = (file.name || 'mindmap').replace(/\.[^.]+$/, '') + '.md';
+    if (context?.saveLocal) {
+      void blob.arrayBuffer().then(bytes => context.saveLocal(filename,bytes,blob.type)).catch(()=>toast('文件导出失败。'));
+      return;
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    toast('已导出 Markdown 大纲。');
+  }
+
+  function exportMindSvg() {
+    const visible = visibleNodes();
+    const { width, height } = mindBounds(visible);
+    const esc = s => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const rects = visible.map(n => {
+      const card = mindCard(n);
+      const fill = n.parent === null ? '#2563eb' : (validColor(n.fill, '#ffffff'));
+      const textCol = n.parent === null ? '#ffffff' : '#0f172a';
+      const stroke = validColor(n.color, '#2563eb');
+      return `<rect x="${n.x}" y="${n.y}" width="${card.width}" height="${card.height}" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="2"/>` +
+        `<text x="${n.x + card.width / 2}" y="${n.y + card.height / 2 + 4}" text-anchor="middle" font-family="sans-serif" font-size="13" fill="${textCol}">${esc(n.label)}</text>`;
+    }).join('');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
+      `<rect width="100%" height="100%" fill="#f8fafc"/>${edges.innerHTML}${rects}</svg>`;
+    const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+    const filename = (file.name || 'mindmap').replace(/\.[^.]+$/, '') + '.svg';
+    if (context?.saveLocal) {
+      void blob.arrayBuffer().then(bytes => context.saveLocal(filename,bytes,blob.type)).catch(()=>toast('文件导出失败。'));
+      return;
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    toast('已导出 SVG 矢量图。');
+  }
+
   layout.input.addEventListener('change', () => {
     file.content.layout = layout.input.value;
     layoutMind(nodes, file.content.layout);
@@ -215,7 +299,7 @@ export function mindEditor(host, file, save, toast) {
     const choice = selectField('节点形状', Object.entries(mindShapes), node.shape ?? 'rounded');
     const border = selectField('边框类型', Object.entries(mindBorders), node.border ?? 'solid');
     const fill = field('input', '节点填充颜色');
-    const currentTheme = mindThemes[file.content.theme] ?? mindThemes.sage;
+    const currentTheme = mindThemes[file.content.theme] ?? mindThemes.cobalt;
     fill.type = 'color';
     fill.value = validColor(node.fill, currentTheme.surface);
     const custom = field('input', '使用自定义填充');
@@ -238,7 +322,7 @@ export function mindEditor(host, file, save, toast) {
     custom.checked = Boolean(file.content.background);
     const color = field('input', '画布颜色');
     color.type = 'color';
-    color.value = validColor(file.content.background, mindThemes[file.content.theme]?.background ?? mindThemes.sage.background);
+    color.value = validColor(file.content.background, mindThemes[file.content.theme]?.background ?? mindThemes.cobalt.background);
     color.addEventListener('input', () => { custom.checked = true; });
     editDialog(host, '画布底色', [['自定义底色', custom], ['底色', color]], () => {
       if (custom.checked) file.content.background = color.value;
@@ -368,7 +452,7 @@ export function mindEditor(host, file, save, toast) {
     const relations = (file.content.relations ?? []).flatMap(({ from, to, label }) => {
       const start = byId.get(from), end = byId.get(to);
       if (!start || !end) return [];
-      const line = path(start, end, '#b58758', true);
+      const line = path(start, end, '#2563eb', true);
       if (!label) return [line];
       const text = document.createElementNS(svgNS, 'text');
       text.setAttribute('x', String((start.x + end.x) / 2 + 92));
@@ -384,7 +468,7 @@ export function mindEditor(host, file, save, toast) {
   function updateSelection() {
     const node = current();
     name.value = node.label;
-    color.sync(validColor(node.color, mapColors[0]));
+    color.sync(validColor(node.color, '#2563eb'));
     marker.input.value = node.marker ?? '';
     const folded = collapsed.has(node.id);
     folding.disabled = !nodes.some(item => item.parent === node.id);
@@ -411,16 +495,16 @@ export function mindEditor(host, file, save, toast) {
   function position(button, node) {
     button.style.left = node.x + 'px';
     button.style.top = node.y + 'px';
-    button.style.borderColor = validColor(node.color, mapColors[0]);
+    button.style.borderColor = validColor(node.color, '#2563eb');
     button.style.borderRadius = { rounded: '8px', rectangle: '0', pill: '999px' }[node.shape] ?? '';
     button.style.borderStyle = node.border ?? '';
     button.style.setProperty('--mind-node-fill', validColor(node.fill, ''));
   }
 
   function renderCanvas() {
-    theme.input.value = file.content.theme ?? 'sage';
+    theme.input.value = file.content.theme ?? 'cobalt';
     layout.input.value = file.content.layout ?? 'right';
-    const styles = mindThemes[theme.input.value] ?? mindThemes.sage;
+    const styles = mindThemes[theme.input.value] ?? mindThemes.cobalt;
     for (const surface of [viewport, outline]) {
       for (const key of ['background', 'surface', 'ink']) surface.style.setProperty('--map-' + key, styles[key]);
       if (file.content.background) surface.style.setProperty('--map-background', validColor(file.content.background, styles.background));
@@ -489,7 +573,7 @@ export function mindEditor(host, file, save, toast) {
     const text = el('span', 'mind-node-text', card.lines.join('\n'));
     if (node.tag) text.append(el('small', 'mind-node-tag', node.tag));
     button.replaceChildren(text);
-    if (node.image) {
+    if (embeddedImage(node.image)) {
       const thumbnail = el('img', 'mind-node-image');
       thumbnail.alt = '';
       thumbnail.src = node.image;

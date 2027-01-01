@@ -1,10 +1,13 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('harnessDesktop', {
-  textClipboard: op => ipcRenderer.invoke('text:clipboard', op),
-  onContextChoice: handler => {
-    ipcRenderer.on('context:choose', (_event, ticket, name) => handler(ticket, name));
+  onCloseBlocked: handler => {
+    const listener = () => handler();
+    ipcRenderer.on('document:close-blocked', listener);
+    return () => ipcRenderer.removeListener('document:close-blocked', listener);
   },
+  answerClose: confirmed => ipcRenderer.send('document:close-answer', confirmed === true),
+  textClipboard: op => ipcRenderer.invoke('text:clipboard', op),
   readModelKey: origin => ipcRenderer.invoke('model-key:read', origin),
   saveModelKey: (origin, key) => ipcRenderer.invoke('model-key:save', origin, key),
   chooseFolder: () => ipcRenderer.invoke('project:choose-folder'),

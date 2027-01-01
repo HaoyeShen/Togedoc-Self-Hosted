@@ -18,11 +18,10 @@ export const editors = {
   mind: lazy(loaders.mind),
 };
 
-// Start optional downloads after the file list settles. Opening a document always
-// calls its own loader directly, without waiting for the background queue.
+// Start optional downloads after the file list settles; Desktop Office tools and
+// Document Agent stay strictly on demand so heavy chunks never load upfront.
 const warmOrder = [
-  loaders.sheet, loaders.word, loaders.slide, loaders.board, loaders.mind,
-  loaders.agent, loaders.python, loaders.officeTools,
+  loaders.sheet, loaders.word, loaders.slide, loaders.board, loaders.mind, loaders.python,
 ];
 const warmed = new Set<(typeof warmOrder)[number]>();
 

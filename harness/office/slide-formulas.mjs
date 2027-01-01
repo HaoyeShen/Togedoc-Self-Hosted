@@ -19,7 +19,10 @@ export function renderFormula(latex) {
   return katex.renderToString(latex, { output: 'mathml', displayMode: true, throwOnError: true, trust: false, maxExpand: 500, maxSize: 24 });
 }
 
-export function formulaOmml(latex) {
+export function formulaOmml(latex, host = 'slide') {
+  const run = host === 'word'
+    ? '<w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/></w:rPr>'
+    : '<a:rPr><a:latin typeface="Cambria Math"/></a:rPr>';
   const math = parser.parse(renderFormula(latex));
   const convert = nodes => (nodes ?? []).map(convertNode).join('');
   function convertNode(part) {
@@ -28,7 +31,7 @@ export function formulaOmml(latex) {
     const attrs = part[':@'] ?? {};
     const operand = (name, position) => tag(name, children[position] ? convertNode(children[position]) : '');
     if (['annotation','annotation-xml','mspace'].includes(name)) return '';
-    if (name === '#text') return tag('r', '<a:rPr><a:latin typeface="Cambria Math"/></a:rPr>' + tag('t', escape(children)));
+    if (name === '#text') return tag('r', run + tag('t', escape(children)));
     if (name === 'mfrac') return tag('f', operand('num', 0) + operand('den', 1));
     if (name === 'msqrt' || name === 'mroot') return tag('rad',
       (name === 'msqrt' ? tag('radPr', '<m:degHide m:val="1"/>') + tag('deg', '') : operand('deg', 1)) +

@@ -30,10 +30,16 @@ function compressAssets(): Plugin {
 
 export default defineConfig({
   plugins: [react(), pythonWasm(), compressAssets()],
+  build: {
+    rolldownOptions: {
+      input: { index: resolve("index.html"), admin: resolve("admin/index.html") },
+    },
+  },
   server: {
     host: "127.0.0.1",
     port: 5180,
     proxy: {
+      "/admin/api": "http://127.0.0.1:3002",
       "/api": "http://127.0.0.1:3002",
       "/collab": { target: "ws://127.0.0.1:3002", ws: true },
     },
