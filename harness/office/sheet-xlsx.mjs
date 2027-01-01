@@ -1,13 +1,76 @@
 import JSZip from 'jszip';
+import { needsSheetStyles, writeCellStyles } from './sheet-styles.mjs';
 import { readZipText } from './zip-safe.mjs';
 import { XMLParser } from 'fast-xml-parser';
 import { posix } from 'node:path';
-import { cellRange, rangeAddress, sheetCell } from './sheet-tools.mjs';
+import { cellRange, rangeAddress } from './sheet-tools.mjs';
 import { readSheetCharts, writeSheetCharts } from './sheet-chart-xlsx.mjs';
 
 const parser = new XMLParser({ ignoreAttributes: false, parseTagValue: false });
 const array = value => value == null ? [] : Array.isArray(value) ? value : [value];
-const escape = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]);
+
+function importCellStyles(source = {}) {
+  const color = node => {
+    const value = node?.['@_rgb'];
+    if (typeof value === 'string' && /^(?:[0-9a-f]{2})?[0-9a-f]{6}$/i.test(value)) return '#' + value.slice(-6).toLowerCase();
+  };
+  const enabled = flag => flag != null && !['false','0'].includes(flag['@_val']);
+  const fonts = array(source.fonts?.font), fills = array(source.fills?.fill);
+  const styles = array(source.cellXfs?.xf).map(format => {
+    const font = fonts[Number(format['@_fontId'])];
+    const fill = fills[Number(format['@_fillId'])]?.patternFill;
+    const align = format.alignment?.['@_horizontal'];
+    const style = {};
+    if (enabled(font?.b)) style.bold = true;
+    if (enabled(font?.i)) style.italic = true;
+    if (color(font?.color)) style.color = color(font.color);
+    if (fill?.['@_patternType'] === 'solid' && color(fill.fgColor)) style.background = color(fill.fgColor);
+    if (['left','right','center'].includes(align)) style.align = align;
+    return Object.keys(style).length ? style : null;
+  });
+  const colors = array(source.dxfs?.dxf).map(dxf => {
+    const fill = dxf.fill?.patternFill;
+    return color(fill?.bgColor) || color(fill?.fgColor);
+  });
+  return (worksheet, sheet, fit) => {
+    for (const row of array(worksheet?.sheetData?.row)) {
+      for (const cell of array(row.c)) {
+        const key = cell['@_r'], style = styles[Number(cell['@_s'])];
+        if (style && /^[A-Z]{1,3}\d+$/.test(key) && cellRange(key)) sheet.styles[key] = { ...style };
+      }
+    }
+    // Only accept the native, bounded rules the editor can actually evaluate.
+    const rules = [];
+    for (const block of array(worksheet?.conditionalFormatting)) {
+      if (rules.length >= 24) break;
+      const refs = String(block['@_sqref'] ?? '').trim().split(/\s+/,24);
+      for (const cf of array(block.cfRule)) {
+        if (rules.length >= 24) break;
+        const type = cf['@_type'], op = cf['@_operator'];
+        let mode, value = '';
+        if (type === 'duplicateValues') mode = 'duplicate';
+        else if (type === 'containsBlanks') mode = 'blank';
+        else if (type === 'containsText' && cf['@_text']) {
+          mode = 'contains';
+          value = String(cf['@_text']).slice(0,255);
+        } else if (type === 'cellIs' && ['greaterThan','lessThan'].includes(op)) {
+          mode = op === 'greaterThan' ? 'above' : 'below';
+          value = String(cf.formula ?? '').trim();
+          if (!value || value.length > 64 || !Number.isFinite(Number(value))) continue;
+        } else continue;
+        const color = colors[Number(cf['@_dxfId'])] ?? '#2563eb';
+        for (const ref of refs) {
+          if (rules.length >= 24) break;
+          const range = cellRange(ref.replaceAll('$',''));
+          if (!range) continue;
+          fit(range);
+          rules.push({range:rangeAddress(range),color,mode,value});
+        }
+      }
+    }
+    if (rules.length) sheet.conditional = rules;
+  };
+}
 
 export async function importSheetSettings(buffer, sheets) {
   const zip = await JSZip.loadAsync(buffer);
@@ -16,6 +79,7 @@ export async function importSheetSettings(buffer, sheets) {
     return text ? parser.parse(text) : {};
   };
   const [workbook, rels] = await Promise.all([xml('xl/workbook.xml'), xml('xl/_rels/workbook.xml.rels')]);
+  const restoreStyles = importCellStyles((await xml('xl/styles.xml')).styleSheet);
   const order = array(workbook.workbook?.sheets?.sheet);
   const links = array(rels.Relationships?.Relationship);
   await Promise.all(sheets.map(async sheet => {
@@ -28,6 +92,7 @@ export async function importSheetSettings(buffer, sheets) {
       sheet.rows = Math.max(sheet.rows, range.bottom + 1);
       sheet.columns = Math.max(sheet.columns, range.right + 1);
     }
+    restoreStyles(worksheet, sheet, fit);
     const pane = array(worksheet?.sheetViews?.sheetView)[0]?.pane;
     if (pane?.['@_state'] === 'frozen' || pane?.['@_state'] === 'frozenSplit') {
       const rows = Number(pane['@_ySplit'] || 0), columns = Number(pane['@_xSplit'] || 0);
@@ -66,37 +131,12 @@ export async function importSheetSettings(buffer, sheets) {
 }
 
 export async function exportSheetSettings(buffer, sheets, names) {
-  if (!sheets.some(sheet => sheet.freeze || sheet.filter || sheet.validation?.length || sheet.charts?.length)) return buffer;
+  if (!sheets.some(sheet => needsSheetStyles(sheet) || sheet.charts?.length)) return buffer;
   const zip = await JSZip.loadAsync(buffer);
   const types = [];
   await Promise.all(sheets.map(async (sheet, index) => {
     const path = 'xl/worksheets/sheet' + (index + 1) + '.xml';
     let xml = await zip.file(path).async('string');
-    const { rows = 0, columns = 0 } = sheet.freeze ?? {};
-    if (rows || columns) {
-      const focus = rows && columns ? 'bottomRight' : rows ? 'bottomLeft' : 'topRight';
-      const pane = '<pane' + (columns ? ' xSplit="' + columns + '"' : '') + (rows ? ' ySplit="' + rows + '"' : '') +
-        ' topLeftCell="' + sheetCell(rows, columns) + '" activePane="' + focus + '" state="frozen"/>';
-      const select = '<selection pane="' + focus + '" activeCell="' + sheetCell(rows, columns) + '" sqref="' + sheetCell(rows, columns) + '"/>';
-      xml = xml.replace(/<sheetViews>[\s\S]*?<\/sheetViews>/, '<sheetViews><sheetView workbookViewId="0">' + pane + select + '</sheetView></sheetViews>');
-    }
-    const range = cellRange(sheet.filter?.range);
-    if (range && sheet.filter.value !== undefined && sheet.filter.column >= range.left && sheet.filter.column <= range.right) {
-      const { column, value } = sheet.filter;
-      const criteria = value ? '<filters><filter val="' + escape(value) + '"/></filters>' : '<filters blank="1"/>';
-      xml = xml.replace(/<autoFilter\b[^>]*\/>/, '<autoFilter ref="' + rangeAddress(range) + '"><filterColumn colId="' +
-        (column - range.left) + '">' + criteria + '</filterColumn></autoFilter>');
-    }
-    const validation = (sheet.validation ?? []).map(rule => {
-      const range = cellRange(rule.range);
-      if (!range || !rule.options?.length) return '';
-      return '<dataValidation type="list" allowBlank="1" showErrorMessage="1" sqref="' + rangeAddress(range) +
-        '"><formula1>' + escape('"' + rule.options.join(',') + '"') + '</formula1></dataValidation>';
-    }).filter(Boolean);
-    if (validation.length) {
-      const rules = '<dataValidations count="' + validation.length + '">' + validation.join('') + '</dataValidations>';
-      xml = xml.replace(/<(?:hyperlinks|printOptions|pageMargins|pageSetup|headerFooter|ignoredErrors|drawing|legacyDrawing)\b|<\/worksheet>/, match => rules + match);
-    }
     if (sheet.charts?.length) xml = await writeSheetCharts(zip, path, xml, sheet, names[index], index + 1, types);
     zip.file(path, xml);
   }));
@@ -105,5 +145,6 @@ export async function exportSheetSettings(buffer, sheets, names) {
     const xml = await zip.file(path).async('string');
     zip.file(path, xml.replace('</Types>', types.join('') + '</Types>'));
   }
+  await writeCellStyles(zip,sheets);
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }

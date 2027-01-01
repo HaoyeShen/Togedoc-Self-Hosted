@@ -1,3 +1,10 @@
+import { toolFinder } from './tool-finder.mjs';
+import { editorHistory } from './editor-history.mjs';
+import { branchActions, descendants, organizeMind } from '../mind-tools.mjs';
+import { transferMap } from '../mind-transfer.mjs';
+import { parseOutline } from '../outline.mjs';
+import { outlineDialog } from './outline-dialog.mjs';
+import { contrastInk, mindSvg, rasterizeMind } from './mind-export.mjs';
 import { contextActions } from './context-actions.mjs';
 import { embeddedImage, layoutMind, limits, mapColors, mapNode, mindBorders, mindCard, mindBounds, mindConnector, mindFrames, mindLayouts, mindMarkers, mindShapes, mindThemes, officeLink, validColor } from '../model.mjs';
 import { action, editDialog, el, field, iconAction, iconColor, iconSelect, imageField, selectField, toolGroup, toolPages } from './ui.mjs';
@@ -5,9 +12,17 @@ import { glyph } from './icons.mjs';
 
 const svgNS = 'http://www.w3.org/2000/svg';
 
-export function mindEditor(host, file, save, toast, context) {
+export function mindEditor(host, file, persist, toast, context) {
   let nodes = file.content.nodes;
   let selected = (nodes.find(node => node.parent === null) ?? nodes[0])?.id;
+  let focused;
+  const lifecycle = new AbortController();
+  const history = editorHistory(host, file, persist, () => selected, id => {
+    nodes = file.content.nodes;
+    selected = nodes.some(item => item.id === id) ? id : nodes[0].id;
+    reveal(selected);
+  });
+  const save = history.save;
   let zoom = 1;
   const collapsed = new Set();
   const tools = el('div', 'office-editor-toolbar');
@@ -22,10 +37,15 @@ export function mindEditor(host, file, save, toast, context) {
   const outline = el('div', 'mind-outline');
   outline.hidden = true;
   outline.setAttribute('aria-label', '思维导图大纲');
-  host.append(tools, viewport, outline);
+  const focusBar = el('div', 'mind-focus-bar');
+  focusBar.hidden = true;
+  const focusTitle = el('strong');
+  focusTitle.dataset.i18nSkip = '';
+  focusBar.append(action('返回完整导图', () => { focused = null; reveal(selected); if (outline.hidden) fit(); }), focusTitle);
+  host.append(tools, focusBar, viewport, outline);
   const name = field('input', '主题名称');
   name.maxLength = 180;
-  const color = iconColor('palette', '主题颜色', '#2563eb');
+  const color = iconColor('eyedropper', '主题颜色', '#2563eb');
   const zoomSelect = iconSelect('zoom', '导图缩放', [['0', '适合画布'], ['0.5', '50%'], ['0.75', '75%'], ['1', '100%'], ['1.25', '125%'], ['1.5', '150%']], '1');
   const add = iconAction('branch', '添加子主题', () => addNode(current()));
   const sibling = iconAction('sibling', '添加同级主题', () => addNode(nodes.find(node => node.id === current().parent)));
@@ -48,26 +68,49 @@ export function mindEditor(host, file, save, toast, context) {
     if (!collapsed.delete(selected)) collapsed.add(selected);
     renderCanvas();
   });
-  const expand = iconAction('expand', '展开全部分支', () => {
+  const expand = iconAction('expand-all', '展开全部分支', () => {
     collapsed.clear();
     renderCanvas();
   });
   const fitButton = iconAction('fit', '缩放到适合画布', fit);
   const center = iconAction('center', '定位中心主题', () => {
+    focused = null;
     selected = nodes.find(node => node.parent === null).id;
-    updateSelection();
+    renderCanvas();
     if (outline.hidden) buttons.get(selected)?.scrollIntoView({ block: 'center', inline: 'center' });
     else outline.querySelector('input')?.focus();
   });
-  const findTopicBtn = iconAction('search', '查找主题', findTopic);
-  const exportMdBtn = iconAction('notes', '导出 Markdown 大纲 (.md)', exportMindMarkdown);
-  const exportSvgBtn = iconAction('image', '导出 SVG 矢量图 (.svg)', exportMindSvg);
+  const findTopicBtn = iconAction('search', '查找主题', () => findTopic());
+  const exportMdBtn = iconAction('markdown', '导出 Markdown 大纲 (.md)', exportMindMarkdown);
+  const exportSvgBtn = iconAction('vector', '导出 SVG 矢量图 (.svg)', () => exportMindSvg('svg'));
   const layout = iconSelect('layout', '导图结构', Object.entries(mindLayouts), 'right');
   const theme = iconSelect('palette', '导图主题', Object.entries(mindThemes).map(([id, styles]) => [id, styles.label]), 'cobalt');
   const marker = iconSelect('flag', '主题标记', [
     ['', '无标记'], ['star', '星标'], ['done', '已完成'], ['question', '问题'], ['alert', '重点'], ['smile', '微笑'], ['idea', '灵感'], ['heart', '爱心'],
   ], '');
-  const move = iconAction('branch', '移动主题到其他分支', moveNode);
+  const batch = iconAction('outline-import', '从大纲批量添加主题', () => {
+    const target = selected;
+    outlineDialog(host, '从大纲批量添加主题', '每行一个主题，缩进表示子主题。支持 Markdown 标题和任务列表。',
+      text => parseOutline(text, limits.nodes - nodes.length),
+      ({ rows }) => organize('outline', rows, target));
+  });
+  const duplicate = iconAction('branch-copy', '复制整个分支', () => organize('duplicate'));
+  const wrap = iconAction('branch-wrap', '插入父主题', () => organize('wrap'));
+  const promote = iconAction('branch-promote', '提升一级', () => organize('promote'));
+  const indent = iconAction('branch-indent', '降为上一主题的子主题', () => organize('indent'));
+  const up = iconAction('branch-up', '上移分支', () => organize('up'));
+  const down = iconAction('branch-down', '下移分支', () => organize('down'));
+  const taskStates = [['', '无任务'], ['todo', '待办'], ['doing', '进行中'], ['done', '已完成']];
+  const task = iconSelect('task-status', '任务状态', taskStates, '');
+  const taskList = iconAction('task-list', '任务清单', () => findTopic(true));
+  const focus = iconAction('branch-focus', '专注所选分支', () => {
+    focused = selected;
+    collapsed.delete(selected);
+    renderCanvas();
+    if (outline.hidden) fit();
+  });
+  const depth = iconSelect('branch-depth', '按层级展开', [['', '按层级展开'], ['1', '显示一级分支'], ['2', '显示两级分支'], ['3', '显示三级分支'], ['all', '全部展开']], '');
+  const move = iconAction('move-branch', '移动主题到其他分支', moveNode);
   const annotations = iconAction('notes', '编辑主题备注与链接', editAnnotations);
   const relation = iconAction('link', '编辑主题关系线', editRelations);
   const details = iconAction('shape', '节点形状与样式', editNodeStyle);
@@ -79,7 +122,7 @@ export function mindEditor(host, file, save, toast, context) {
     drawEdges();
     updateSelection();
   });
-  const summary = iconAction('outline', '编辑分支概要', () => {
+  const summary = iconAction('summary', '编辑分支概要', () => {
     const node = current();
     const text = field('input', '概要内容', node.summary ?? '');
     text.maxLength = 80;
@@ -100,8 +143,8 @@ export function mindEditor(host, file, save, toast, context) {
     save();
     renderCanvas();
   }, toast);
-  const insertImage = iconAction('image', '插入主题图片', () => { pendingImage = selected; image.click(); });
-  const imagePreview = iconAction('zoom', '预览主题图片', () => {
+  const insertImage = iconAction('image-add', '插入主题图片', () => { pendingImage = selected; image.click(); });
+  const imagePreview = iconAction('image-preview', '预览主题图片', () => {
     const src = current().image;
     if (!embeddedImage(src)) return;
     const modal = el('dialog', 'office-edit-dialog mind-image-preview');
@@ -128,35 +171,207 @@ export function mindEditor(host, file, save, toast, context) {
   });
   outlineControl.setAttribute('aria-pressed', 'false');
   toolPages(tools, [
-    ['主题与分支', 'branch', toolGroup(add, sibling, remove, move), toolGroup(folding, expand, findTopicBtn)],
-    ['标记与关系', 'flag', toolGroup(marker.control, annotations, relation, summary, frame)],
-    ['结构与样式', 'layout', toolGroup(layout.control, theme.control, color.control, details,
-      iconAction('palette', '编辑画布底色', editBackground)),
-      toolGroup(iconAction('layout', '自动布局', () => {
+    ['主题与分支', 'topics', history.controls, toolGroup(add, sibling, batch, remove), toolGroup(folding, expand, findTopicBtn)],
+    ['分支整理', 'branch-organize', toolGroup(duplicate, wrap, move), toolGroup(promote, indent, up, down)],
+    ['标记与关系', 'tag', toolGroup(task.control, taskList), toolGroup(marker.control, annotations, relation, summary, frame)],
+    ['结构与样式', 'map-style', toolGroup(layout.control, theme.control, color.control, details,
+      iconAction('fill', '编辑画布底色', editBackground)),
+      toolGroup(iconAction('auto-layout', '自动布局', () => {
         layoutMind(nodes, file.content.layout);
         save();
         renderCanvas();
         viewport.scrollTo(0, 0);
       }))],
-    ['视图', 'outline', toolGroup(outlineControl, zoomSelect.control, fitButton, center, exportMdBtn, exportSvgBtn)],
+    ['视图', 'eye', toolGroup(outlineControl, focus, depth.control), toolGroup(zoomSelect.control, fitButton, center),
+      ...(context?.exportOffice ? [toolGroup(iconAction('map-office','导出为 Office 文件',transfer))] : []),
+      toolGroup(exportMdBtn, exportSvgBtn,
+      iconAction('map-png', '导出 PNG 图片', () => exportMindSvg('png')),
+      iconAction('map-pdf', '导出 PDF 文档', () => exportMindSvg('pdf')))],
     ['图片', 'image', toolGroup(insertImage, imagePreview, removeImage, image)],
   ], name);
 
-  function findTopic() {
-    const q = field('input', '关键词', '');
-    editDialog(host, '查找主题', [['主题关键词', q]], () => {
-      const keyword = q.value.trim().toLowerCase();
-      if (!keyword) return '请输入关键词。';
-      const hit = nodes.find(n => (n.label || '').toLowerCase().includes(keyword));
-      if (!hit) return '未找到匹配的主题。';
-      selected = hit.id;
-      for (let p = nodes.find(item => item.id === hit.parent); p; p = nodes.find(item => item.id === p.parent)) {
-        collapsed.delete(p.id);
+  task.input.addEventListener('change', () => {
+    const node = current();
+    if (task.input.value) node.task = task.input.value;
+    else delete node.task;
+    save();
+    renderCanvas();
+  });
+
+  depth.input.addEventListener('change', () => {
+    const level = Number(depth.input.value);
+    depth.input.value = '';
+    collapsed.clear();
+    let parents = new Set(focused ? [focused] : nodes.filter(n => n.parent == null).map(n => n.id));
+    for (let i = 0; i < level; i++) parents = new Set(nodes.filter(node => parents.has(node.parent)).map(node => node.id));
+    if (level) for (const node of nodes) if (parents.has(node.parent)) collapsed.add(node.parent);
+    if (!visibleNodes().some(node => node.id === selected)) selected = focused ?? nodes.find(node => node.parent === null).id;
+    renderCanvas();
+    if (outline.hidden) fit();
+  });
+
+  function targetControl(id) {
+    return outline.hidden ? buttons.get(id) : [...outline.querySelectorAll('input')].find(input => input.dataset.node === id);
+  }
+
+  function reveal(id, edit = false) {
+    if (!nodes.some(item => item.id === id)) return;
+    selected = id;
+    if (focused && !subtree(focused).has(selected)) focused = null;
+    for (let node = current(); node?.parent; node = nodes.find(item => item.id === node.parent)) collapsed.delete(node.parent);
+    renderCanvas();
+    const control = targetControl(id);
+    control?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (edit) {
+      const input = outline.hidden ? name : control;
+      input?.focus();
+      input?.select();
+    } else control?.focus({ preventScroll: true });
+  }
+
+  function organize(command, rows, id = selected) {
+    const next = organizeMind(file.content, id, command, rows);
+    if (!next) {
+      const message = '无法完成操作，请检查主题层级或数量上限。';
+      if (rows) return message;
+      toast(message);
+      return;
+    }
+    selected = next;
+    save();
+    reveal(next, command === 'wrap' || command === 'duplicate');
+  }
+
+  const stopFinder = toolFinder(host, tools);
+
+  function findTopic(tasks = false) {
+    const q = field('input', '关键词');
+    q.placeholder = '搜索主题、备注或标签';
+    const filter = selectField('筛选任务状态', [['all','全部任务'], ...taskStates.slice(1)], 'all');
+    const popup = el('dialog', 'office-edit-dialog mind-search-dialog');
+    const title = tasks ? '任务清单' : '查找主题';
+    popup.setAttribute('aria-label', title);
+    const heading = el('h3', '', title);
+    const count = el('span', 'office-count');
+    heading.append(count);
+    const list = el('div', 'office-result-list');
+    const progress = el('progress', 'mind-task-progress');
+    progress.setAttribute('aria-label', '任务完成进度');
+    const controls = el('div', 'mind-search-fields');
+    controls.append(q);
+    if (tasks) controls.append(filter);
+    popup.append(heading, controls);
+    if (tasks) popup.append(progress);
+    popup.append(list, action('关闭', () => popup.close()));
+    function locate(id) {
+      popup.close();
+      reveal(id);
+    }
+    function results() {
+      const keyword = q.value.toLocaleLowerCase().trim();
+      const pool = tasks ? nodes.filter(node => node.task) : nodes;
+      const matches = pool.filter(node => (!tasks || filter.value === 'all' || node.task === filter.value) &&
+        [node.label, node.note, node.tag, node.summary].some(value => (value || '').toLocaleLowerCase().includes(keyword)));
+      const done = pool.filter(node => node.task === 'done').length;
+      count.textContent = tasks ? done + ' / ' + pool.length : String(matches.length);
+      progress.max = Math.max(1, pool.length);
+      progress.value = done;
+      list.replaceChildren();
+      if (!matches.length) list.append(el('p', 'office-muted', tasks && !pool.length ? '在主题上设置任务状态后，任务会显示在这里。' : '未找到匹配的主题。'));
+      const byId = new Map(nodes.map(node => [node.id, node]));
+      for (const node of matches) {
+        const row = el('div', 'mind-search-row');
+        const link = action('', () => locate(node.id), 'office-result-link');
+        link.dataset.i18nSkip = '';
+        link.append(el('strong', '', node.label || '—'));
+        const detail = [byId.get(node.parent)?.label, node.tag, node.note || node.summary].filter(Boolean).join(' · ');
+        if (detail) link.append(el('small', '', detail));
+        if (tasks) {
+          const toggle = field('input', '切换任务完成状态');
+          toggle.type = 'checkbox';
+          toggle.checked = node.task === 'done';
+          toggle.addEventListener('change', () => {
+            if (!nodes.includes(node)) return results();
+            const position = list.scrollTop;
+            node.task = toggle.checked ? 'done' : 'todo';
+            save();
+            renderCanvas();
+            results();
+            list.scrollTop = position;
+            list.querySelectorAll('input')[matches.indexOf(node)]?.focus({ preventScroll: true });
+          });
+          row.append(toggle);
+        }
+        row.append(link);
+        if (node.task) row.append(el('small', 'office-muted', taskStates.find(([value]) => value === node.task)?.[1]));
+        list.append(row);
       }
-      renderCanvas();
-      buttons.get(hit.id)?.scrollIntoView({ block: 'center', inline: 'center' });
-      toast(`已定位到「${hit.label}」。`);
-    }, '查找并定位');
+      q.onkeydown = event => {
+        if (event.isComposing || !matches.length) return;
+        if (event.key === 'Enter') { event.preventDefault(); locate(matches[0].id); }
+        if (event.key === 'ArrowDown') { event.preventDefault(); list.querySelector('button')?.focus(); }
+      };
+    }
+    q.oninput = filter.onchange = results;
+    results();
+    popup.addEventListener('close', () => popup.remove(), { once: true });
+    host.append(popup);
+    popup.showModal();
+    q.focus();
+  }
+
+  function transfer() {
+    const original = nodes.find(node => node.parent === null);
+    const target = current();
+    const scope = selectField('导出范围',[['all','整张导图'],['branch','当前分支及子主题']],focused ? 'branch' : 'all');
+    scope.disabled = target === original;
+    const choices = [['slides','分支演示文稿 (.pptx)'],['tasks','任务清单 (.xlsx)'],['topics','主题清单 (.xlsx)']];
+    const format = selectField('导出内容',choices,'slides');
+    const notes = field('input','包含主题备注');
+    notes.type = 'checkbox';
+    const make = () => transferMap(nodes,(scope.value === 'branch' ? target : original)?.id,
+      format.value,notes.checked,document.documentElement.lang);
+    const {dialog,status,form} = editDialog(host,'导出为 Office 文件',
+      [['导出内容',format],['导出范围',scope],['包含主题备注',notes]],() => {
+        try {
+          const {name,type,content} = make();
+          void Promise.resolve(context.exportOffice({name,type,content})).catch(() => toast('文件导出失败。'));
+        } catch (error) { return error.message; }
+      },'导出');
+    const summary = el('p','office-muted','包含范围内折叠的主题，导图原件保持不变。');
+    const preview = el('div','office-outline-preview');
+    preview.dataset.i18nSkip = '';
+    const submit = dialog.querySelector('button[type=submit]');
+    status.before(summary,preview);
+    function refresh() {
+      preview.replaceChildren();
+      preview.hidden = true;
+      status.textContent = '';
+      try {
+        const {preview:items} = make();
+        for (const [i,value] of items.slice(0,8).entries()) {
+          preview.append(el('div',i ? '' : 'office-preview-root',String(i+1).padStart(2,'0')+'   '+value));
+        }
+        if (items.length > 8) preview.append(el('div','','…  '+items.length));
+        preview.hidden = false;
+        submit.disabled = false;
+      } catch (error) {
+        status.textContent = error.message;
+        submit.disabled = true;
+      }
+    }
+    form.addEventListener('change',refresh);
+    refresh();
+  }
+
+  async function exportBlob(blob, extension) {
+    const name = (context?.fileName?.() || file.name || 'mindmap').replace(/\.[^.]+$/, '') + '.' + extension;
+    if (context?.saveLocal) return context.saveLocal(name, await blob.arrayBuffer(), blob.type);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
   function exportMindMarkdown() {
@@ -170,51 +385,22 @@ export function mindEditor(host, file, save, toast, context) {
     const walk = (parentId, depth) => {
       for (const n of byParent.get(parentId) ?? []) {
         if (depth === 0) lines.push('# ' + (n.label || '中心主题'));
-        else lines.push('  '.repeat(depth - 1) + '- ' + (n.label || '未命名主题') + (n.note ? ` — ${n.note}` : ''));
+        else lines.push('  '.repeat(depth - 1) + '- ' + (n.task ? n.task === 'done' ? '[x] ' : '[ ] ' : '') + (n.label || '未命名主题') + (n.note ? ` — ${n.note}` : ''));
         walk(n.id, depth + 1);
       }
     };
     walk(null, 0);
     const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
-    const filename = (file.name || 'mindmap').replace(/\.[^.]+$/, '') + '.md';
-    if (context?.saveLocal) {
-      void blob.arrayBuffer().then(bytes => context.saveLocal(filename,bytes,blob.type)).catch(()=>toast('文件导出失败。'));
-      return;
-    }
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = filename;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    toast('已导出 Markdown 大纲。');
+    void exportBlob(blob, 'md').catch(() => toast('文件导出失败。'));
   }
 
-  function exportMindSvg() {
-    const visible = visibleNodes();
-    const { width, height } = mindBounds(visible);
-    const esc = s => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-    const rects = visible.map(n => {
-      const card = mindCard(n);
-      const fill = n.parent === null ? '#2563eb' : (validColor(n.fill, '#ffffff'));
-      const textCol = n.parent === null ? '#ffffff' : '#0f172a';
-      const stroke = validColor(n.color, '#2563eb');
-      return `<rect x="${n.x}" y="${n.y}" width="${card.width}" height="${card.height}" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="2"/>` +
-        `<text x="${n.x + card.width / 2}" y="${n.y + card.height / 2 + 4}" text-anchor="middle" font-family="sans-serif" font-size="13" fill="${textCol}">${esc(n.label)}</text>`;
-    }).join('');
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
-      `<rect width="100%" height="100%" fill="#f8fafc"/>${edges.innerHTML}${rects}</svg>`;
-    const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-    const filename = (file.name || 'mindmap').replace(/\.[^.]+$/, '') + '.svg';
-    if (context?.saveLocal) {
-      void blob.arrayBuffer().then(bytes => context.saveLocal(filename,bytes,blob.type)).catch(()=>toast('文件导出失败。'));
-      return;
-    }
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = filename;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    toast('已导出 SVG 矢量图。');
+  async function exportMindSvg(format) {
+    try {
+      const visible = visibleNodes();
+      const svg = mindSvg(file.content, visible, visibleBounds(visible), edges.innerHTML);
+      const blob = format === 'svg' ? new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }) : await rasterizeMind(svg, format);
+      if (!destroyed) await exportBlob(blob, format);
+    } catch { toast('文件导出失败。'); }
   }
 
   layout.input.addEventListener('change', () => {
@@ -240,13 +426,7 @@ export function mindEditor(host, file, save, toast, context) {
   const buttons = new Map();
 
   function subtree(id) {
-    const descendants = new Set([id]);
-    let size = 0;
-    while (size !== descendants.size) {
-      size = descendants.size;
-      for (const item of nodes) if (descendants.has(item.parent)) descendants.add(item.id);
-    }
-    return descendants;
+    return descendants(nodes, id);
   }
 
   function moveNode() {
@@ -256,12 +436,14 @@ export function mindEditor(host, file, save, toast, context) {
     const input = selectField('新父主题', choices.map(item => [item.id, item.label || '未命名主题']), node.parent);
     editDialog(host, '移动主题到其他分支', [['新父主题', input]], () => {
       if (!input.value || node.parent === input.value) return;
+      if (!nodes.includes(node) || !nodes.some(item => item.id === input.value) || subtree(node.id).has(input.value)) return;
       node.parent = input.value;
+      delete node.branchOrder;
       for (let parent = nodes.find(item => item.id === node.parent); parent; parent = nodes.find(item => item.id === parent.parent)) collapsed.delete(parent.id);
       layoutMind(nodes, file.content.layout);
       save();
       renderCanvas();
-      buttons.get(node.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      reveal(node.id);
     });
   }
 
@@ -364,18 +546,30 @@ export function mindEditor(host, file, save, toast, context) {
 
   function visibleNodes() {
     const byId = new Map(nodes.map(node => [node.id, node]));
+    const only = focused ? subtree(focused) : null;
     return nodes.filter(node => {
+      if (only && !only.has(node.id)) return false;
+      if (node.id === focused) return true;
       let parent = byId.get(node.parent);
       while (parent) {
         if (collapsed.has(parent.id)) return false;
+        if (parent.id === focused) break;
         parent = byId.get(parent.parent);
       }
       return true;
     });
   }
 
+  function visibleBounds(visible) {
+    const size = mindBounds(visible);
+    if (!focused || !visible.length) return { ...size, x: 0, y: 0 };
+    const x = Math.max(0, Math.min(...visible.map(n => n.x)) - 36);
+    const y = Math.max(0, Math.min(...visible.map(n => n.y)) - 38);
+    return { width: size.width - x, height: size.height - y, x, y };
+  }
+
   function fit() {
-    const { width, height } = mindBounds(visibleNodes());
+    const { width, height } = visibleBounds(visibleNodes());
     zoom = Math.max(.1, Math.min(1.25, (viewport.clientWidth - 20) / width, (viewport.clientHeight - 20) / height));
     zoomSelect.input.value = '0';
     resizeCanvas();
@@ -404,12 +598,14 @@ export function mindEditor(host, file, save, toast, context) {
   }
 
   function resizeCanvas() {
-    const { width, height } = mindBounds(visibleNodes());
+    const visible = visibleNodes();
+    const { width, height } = mindBounds(visible);
+    const view = visibleBounds(visible);
     canvas.style.width = width + 'px';
     canvas.style.height = height + 'px';
-    canvas.style.transform = 'scale(' + zoom + ')';
-    bounds.style.width = width * zoom + 'px';
-    bounds.style.height = height * zoom + 'px';
+    canvas.style.transform = 'scale(' + zoom + ') translate(' + -view.x + 'px,' + -view.y + 'px)';
+    bounds.style.width = view.width * zoom + 'px';
+    bounds.style.height = view.height * zoom + 'px';
     edges.setAttribute('width', String(width));
     edges.setAttribute('height', String(height));
     edges.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
@@ -468,6 +664,17 @@ export function mindEditor(host, file, save, toast, context) {
   function updateSelection() {
     const node = current();
     name.value = node.label;
+    const { parent, previous, following } = branchActions(nodes, node);
+    task.input.value = node.task || '';
+    batch.disabled = nodes.length >= limits.nodes;
+    wrap.disabled = !parent || batch.disabled;
+    duplicate.disabled = !parent || nodes.length + subtree(selected).size > limits.nodes;
+    up.disabled = indent.disabled = !parent || !previous;
+    down.disabled = !parent || !following;
+    promote.disabled = !parent?.parent;
+    focus.disabled = !parent || focused === selected;
+    focusBar.hidden = !focused;
+    focusTitle.textContent = focused ? nodes.find(n => n.id === focused)?.label ?? '' : '';
     color.sync(validColor(node.color, '#2563eb'));
     marker.input.value = node.marker ?? '';
     const folded = collapsed.has(node.id);
@@ -478,7 +685,7 @@ export function mindEditor(host, file, save, toast, context) {
     folding.replaceChildren(glyph(folded ? 'expand' : 'collapse'));
     expand.disabled = !collapsed.size;
     add.disabled = nodes.length >= limits.nodes;
-    sibling.disabled = nodes.length >= limits.nodes || node.parent === null;
+    sibling.disabled = nodes.length >= limits.nodes || node.parent === null || node.id === focused;
     remove.disabled = node.parent === null;
     move.disabled = remove.disabled;
     relation.disabled = nodes.length < 2;
@@ -488,7 +695,6 @@ export function mindEditor(host, file, save, toast, context) {
     summary.setAttribute('aria-pressed', String(Boolean(node.summary)));
     imagePreview.disabled = removeImage.disabled = !node.image;
     for (const [id, button] of buttons) button.setAttribute('aria-pressed', String(id === selected));
-    resizeCanvas(); drawEdges();
     for (const input of outline.querySelectorAll('input')) input.classList.toggle('mind-outline-selection', input.dataset.node === selected);
   }
 
@@ -499,13 +705,17 @@ export function mindEditor(host, file, save, toast, context) {
     button.style.borderRadius = { rounded: '8px', rectangle: '0', pill: '999px' }[node.shape] ?? '';
     button.style.borderStyle = node.border ?? '';
     button.style.setProperty('--mind-node-fill', validColor(node.fill, ''));
+    button.style.color = validColor(node.fill, '') ? contrastInk(node.fill) : '';
+    button.style.setProperty('--mind-node-ink', button.style.color);
   }
 
   function renderCanvas() {
+    if (focused && (!nodes.some(n => n.id === focused) || !subtree(focused).has(selected))) focused = null;
     theme.input.value = file.content.theme ?? 'cobalt';
     layout.input.value = file.content.layout ?? 'right';
     const styles = mindThemes[theme.input.value] ?? mindThemes.cobalt;
     for (const surface of [viewport, outline]) {
+      surface.classList.toggle('mind-default-theme', theme.input.value === 'cobalt' && !file.content.background);
       for (const key of ['background', 'surface', 'ink']) surface.style.setProperty('--map-' + key, styles[key]);
       if (file.content.background) surface.style.setProperty('--map-background', validColor(file.content.background, styles.background));
     }
@@ -527,13 +737,50 @@ export function mindEditor(host, file, save, toast, context) {
         name.select();
       }
       button.addEventListener('dblclick', editTopic);
+      const pick = command => () => {
+        if (!button.isConnected || !nodes.includes(node)) return;
+        selected = node.id;
+        updateSelection();
+        command.click();
+      };
       contextActions(button, () => ({
         editTopic,
         addTopic: nodes.length < limits.nodes ? () => addNode(node) : null,
+        addSibling: node.parent && node.id !== focused && nodes.length < limits.nodes ? pick(sibling) : null,
+        copyBranch: node.parent && nodes.length + subtree(node.id).size <= limits.nodes ? pick(duplicate) : null,
+        topicNote: pick(annotations),
+        taskStatus: () => {
+          if (!button.isConnected) return;
+          selected = node.id;
+          task.input.value = node.task === 'done' ? 'todo' : 'done';
+          task.input.dispatchEvent(new Event('change'));
+        },
+        focusBranch: node.parent && node.id !== focused ? pick(focus) : null,
+        deleteBranch: node.parent ? pick(remove) : null,
       }));
+      button.addEventListener('keydown', event => {
+        if (event.isComposing || event.altKey || event.defaultPrevented) return;
+        const key = event.key;
+        const shortcut = event.metaKey || event.ctrlKey;
+        const target = shortcut ? (key.toLowerCase() === 'd' ? duplicate : null) :
+          key === 'Tab' && !event.shiftKey ? add :
+          key === 'Enter' ? (!node.parent || event.shiftKey || node.id === focused ? add : sibling) :
+          key === 'Delete' || key === 'Backspace' ? remove :
+          key === 'F2' ? name : key === ' ' ? folding : null;
+        if (!target) return;
+        event.preventDefault();
+        if (target === name) editTopic();
+        else {
+          pick(target)();
+          if (target === folding) buttons.get(node.id)?.focus({ preventScroll: true });
+        }
+      });
       button.addEventListener('pointerdown', event => {
         if (event.button !== 0) return;
-        drag = { id: event.pointerId, x: event.clientX, y: event.clientY, left: node.x, top: node.y, moving: false };
+        const group = event.altKey ? new Set([node.id]) : subtree(node.id);
+        const initial = nodes.filter(item => group.has(item.id)).map(item => ({ item, x: item.x, y: item.y }));
+        drag = { id: event.pointerId, x: event.clientX, y: event.clientY, initial, moving: false,
+          minX: Math.min(...initial.map(p => p.x)), minY: Math.min(...initial.map(p => p.y)) };
         button.setPointerCapture(event.pointerId);
       });
       button.addEventListener('pointermove', event => {
@@ -541,15 +788,18 @@ export function mindEditor(host, file, save, toast, context) {
         const dx = (event.clientX - drag.x) / zoom;
         const dy = (event.clientY - drag.y) / zoom;
         if (!drag.moving && Math.abs(dx) + Math.abs(dy) < 4) return;
+        if (!drag.moving) { selected = node.id; updateSelection(); }
         drag.moving = true;
-        node.x = Math.max(12, Math.round(drag.left + dx));
-        node.y = Math.max(12, Math.round(drag.top + dy));
-        position(button, node);
-        resizeCanvas();
+        for (const {item, x, y} of drag.initial) {
+          item.x = x + Math.max(12 - drag.minX, Math.round(dx));
+          item.y = y + Math.max(12 - drag.minY, Math.round(dy));
+          if (buttons.has(item.id)) position(buttons.get(item.id), item);
+        }
+        if (!focused) resizeCanvas();
         drawEdges();
       });
       const complete = () => {
-        if (drag?.moving) save();
+        if (drag?.moving && button.isConnected) { resizeCanvas(); save(); }
         drag = null;
       };
       button.addEventListener('pointerup', complete);
@@ -602,7 +852,7 @@ export function mindEditor(host, file, save, toast, context) {
           node.label = name.value = input.value;
           updateNodeLabel(buttons.get(node.id), node);
           resizeCanvas(); drawEdges();
-          save();
+          save('label:' + node.id);
         });
         input.addEventListener('keydown', event => {
           if (event.key !== 'Enter' || event.isComposing) return;
@@ -615,6 +865,7 @@ export function mindEditor(host, file, save, toast, context) {
       }
       return tree;
     }
+    if (focused) byParent.set(null, [nodes.find(n => n.id === focused)]);
     outline.replaceChildren(list(null));
   }
 
@@ -625,7 +876,7 @@ export function mindEditor(host, file, save, toast, context) {
     updateNodeLabel(button, node);
     resizeCanvas(); drawEdges();
     for (const input of outline.querySelectorAll('input')) if (input.dataset.node === node.id) input.value = node.label;
-    save();
+    save('label:' + node.id);
   });
   color.input.addEventListener('input', () => {
     const node = current();
@@ -639,9 +890,27 @@ export function mindEditor(host, file, save, toast, context) {
     zoom = Number(zoomSelect.input.value);
     resizeCanvas();
   });
+  name.addEventListener('keydown', event => {
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === 'Enter' || event.key === 'Escape') {
+      event.preventDefault();
+      targetControl(selected)?.focus();
+    }
+  });
+  host.addEventListener('keydown', event => {
+    if (event.isComposing || event.defaultPrevented || event.target.closest('dialog')) return;
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+      event.preventDefault();
+      findTopic();
+    } else if (event.key === 'Escape' && focused && !event.target.closest('input,textarea,select')) {
+      event.preventDefault();
+      focused = null;
+      reveal(selected);
+    }
+  }, { signal: lifecycle.signal });
   renderCanvas();
   return {
-    destroy() { destroyed = true; },
+    destroy() { stopFinder(); destroyed = true; lifecycle.abort(); history.destroy(); },
     refresh(focus) {
       nodes = file.content.nodes;
       if (focus?.node && nodes.some(node => node.id === focus.node)) {
@@ -649,7 +918,9 @@ export function mindEditor(host, file, save, toast, context) {
         for (let node = current(); node?.parent; node = nodes.find(item => item.id === node.parent)) collapsed.delete(node.parent);
       }
       for (const id of collapsed) if (!nodes.some(node => node.id === id)) collapsed.delete(id);
-      if (!current()) selected = nodes.find(node => node.parent === null).id;
+      if (!current()) selected = nodes.find(node => node.parent === null)?.id ?? nodes[0]?.id;
+      history.reset();
+      for (const modal of host.querySelectorAll('dialog[open]')) modal.close();
       renderCanvas();
       if (focus?.node) buttons.get(selected)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     },

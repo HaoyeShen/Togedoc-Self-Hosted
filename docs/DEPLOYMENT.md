@@ -21,17 +21,17 @@
 
 ```sh
 sha256sum -c SHA256SUMS --ignore-missing
-sh ./Togedoc-Server-1.1.1-Linux-Setup.run --check
-sudo sh ./Togedoc-Server-1.1.1-Linux-Setup.run
+sh ./Togedoc-Server-1.2.0-Linux-Setup.run --check
+sudo sh ./Togedoc-Server-1.2.0-Linux-Setup.run
 ```
 
 如果已准备好自己的域名与反向代理，可将上面最后一行换为以下命令。参数适用于首次安装，升级时沿用现有配置。
 
 ```sh
-sudo sh ./Togedoc-Server-1.1.1-Linux-Setup.run --name '编辑一部' --origin https://docs.example.org --port 5180
+sudo sh ./Togedoc-Server-1.2.0-Linux-Setup.run --name '编辑一部' --origin https://docs.example.org --port 5180
 ```
 
-Debian / Ubuntu 用户也可以选择 `sudo apt install ./Togedoc-Server-1.1.1-linux-x64.deb`。若 `dpkg --print-architecture` 输出 `arm64`，请使用 `linux-arm64.deb`。DEB 由系统包管理器检查依赖。两种方式都会创建 `togedoc` 系统用户、启用并启动 `togedoc.service`。服务仅以该用户运行，默认绑定 `127.0.0.1:5180`。
+Debian / Ubuntu 用户也可以选择 `sudo apt install ./Togedoc-Server-1.2.0-linux-x64.deb`。若 `dpkg --print-architecture` 输出 `arm64`，请使用 `linux-arm64.deb`。DEB 由系统包管理器检查依赖。两种方式都会创建 `togedoc` 系统用户、启用并启动 `togedoc.service`。服务仅以该用户运行，默认绑定 `127.0.0.1:5180`。
 
 | 用途 | 位置或命令 |
 | --- | --- |
@@ -79,7 +79,7 @@ docker compose exec -T togedoc python -m python_server.manage invite
 
 容器用 UID 10001 运行，数据保存在命名卷 `togedoc-data` 内。默认只发布到宿主机回环接口。查看状态用 `docker compose ps` 和 `docker compose logs --tail 60 togedoc`。修改 .env 后需要 `docker compose up -d --force-recreate --wait`。采用宿主机目录挂载时必须事先让容器用户能写入该目录。不要让静态网站根目录指向数据目录。
 
-若有一台可联网、与目标机器同架构的构建机，可执行 `docker build -t togedoc-local:1.1.1 .`，再用 `docker save -o togedoc-image.tar togedoc-local:1.1.1` 导出。在目标机 `docker load -i togedoc-image.tar`，将 compose.yaml 的 `build: .` 替换为 `image: togedoc-local:1.1.1`，执行 `docker compose up -d --pull never --no-build --wait`。镜像里没有运行数据。
+若有一台可联网、与目标机器同架构的构建机，可执行 `docker build -t togedoc-local:1.2.0 .`，再用 `docker save -o togedoc-image.tar togedoc-local:1.2.0` 导出。在目标机 `docker load -i togedoc-image.tar`，将 compose.yaml 的 `build: .` 替换为 `image: togedoc-local:1.2.0`，执行 `docker compose up -d --pull never --no-build --wait`。镜像里没有运行数据。
 
 ## 用本机 Python 运行
 
@@ -170,15 +170,15 @@ server {
 管理员核对发布包的 SHA-256 后，在服务器导入需要的客户端。以下为 Linux 系统服务示例。重定向由当前用户打开安装包，服务用户不需要访问管理员的主目录。
 
 ```sh
-sudo togedoc install-client mac-pkg - < Togedoc-Harness-1.14.0-macOS-universal.pkg
-sudo togedoc install-client windows-exe - < Togedoc-Harness-1.14.0-Windows-x64.exe
-sudo togedoc install-client linux - < Togedoc-Harness-1.14.0-linux-x64.deb
-sudo togedoc install-client linux-arm64 - < Togedoc-Harness-1.14.0-linux-arm64.deb
-sudo togedoc install-client mac - < Togedoc-Harness-Community-1.1.1-macOS-universal.dmg
-sudo togedoc install-client windows - < Togedoc-Harness-Community-1.1.1-Windows-x64.exe
+sudo togedoc install-client mac-pkg - < Togedoc-Harness-1.15.0-macOS-universal.pkg
+sudo togedoc install-client windows-exe - < Togedoc-Harness-1.15.0-Windows-x64.exe
+sudo togedoc install-client linux - < Togedoc-Harness-1.15.0-linux-x64.deb
+sudo togedoc install-client linux-arm64 - < Togedoc-Harness-1.15.0-linux-arm64.deb
+sudo togedoc install-client mac - < Togedoc-Harness-Community-1.2.0-macOS-universal.dmg
+sudo togedoc install-client windows - < Togedoc-Harness-Community-1.2.0-Windows-x64.exe
 ```
 
-使用容器时可运行 `docker compose exec -T togedoc python -m python_server.manage install-client linux - < Togedoc-Harness-1.14.0-linux-x64.deb`。解压版支持 `./togedoc install-client mac-pkg 文件路径`，Windows 使用 `.\togedoc.cmd install-client windows-exe 文件路径`。
+使用容器时可运行 `docker compose exec -T togedoc python -m python_server.manage install-client linux - < Togedoc-Harness-1.15.0-linux-x64.deb`。解压版支持 `./togedoc install-client mac-pkg 文件路径`，Windows 使用 `.\togedoc.cmd install-client windows-exe 文件路径`。
 
 已登录成员可从工作台下载已导入的文件。缺少安装包时提示联系管理员，不请求外部下载站。再次导入同一类型会替换上一份。导入前请自行核验版本、架构、来源和校验值。原版沿用之前的应用标识，Community 有独立配置。两者都需要先选组织站点，旧云端登录不会自动用于新组织。切换前请先完成同步或导出未提交的副本。
 

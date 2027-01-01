@@ -110,9 +110,9 @@ export function slideDesign(host, getDeck, current, redraw) {
     }));
   }
   return { refresh() { theme.input.value = current().theme ?? ''; }, groups: [
-    toolGroup(theme.control, iconAction('copy', '将主题应用到全部幻灯片', () => themes('all'))),
-    toolGroup(iconAction('layout', '编辑母版、统一字体与页眉页脚', master), iconAction('fit', '幻灯片大小', size)),
-    toolGroup(iconAction('notes', '编辑备注母版', () => paperMaster('notes')), iconAction('table', '编辑讲义母版', () => paperMaster('handout'))),
+    toolGroup(theme.control, iconAction('theme-all', '将主题应用到全部幻灯片', () => themes('all'))),
+    toolGroup(iconAction('slide-master', '编辑母版、统一字体与页眉页脚', master), iconAction('slide-size', '幻灯片大小', size)),
+    toolGroup(iconAction('notes-master', '编辑备注母版', () => paperMaster('notes')), iconAction('handout', '编辑讲义母版', () => paperMaster('handout'))),
   ] };
 }
 
@@ -122,11 +122,11 @@ const visibleText = deck => deck.slides.map(slide =>
 
 export function slideReview(host, getDeck, current, go, redraw, toast, context) {
   const locked = () => getDeck().review?.locked === true;
-  const lock = iconAction('rule', '限制编辑或解除演示定稿', () => {
+  const lock = iconAction('lock', '限制编辑或解除演示定稿', () => {
     if (locked()) { getDeck().review.locked = false; redraw(); }
     else editDialog(host, '演示文稿定稿', [], () => { getDeck().review = { locked: true }; redraw(); }, '设为只读');
   });
-  const proof = iconAction('rule', '切换拼写检查', () => {
+  const proof = iconAction('spell-check', '切换拼写检查', () => {
     const active = proof.getAttribute('aria-pressed') !== 'true';
     proof.setAttribute('aria-pressed', String(active));
     for (const input of host.querySelectorAll('.slide-editor textarea')) input.spellcheck = active;
@@ -198,19 +198,19 @@ export function slideReview(host, getDeck, current, go, redraw, toast, context) 
     redraw();
   }
   return { refresh() { lock.setAttribute('aria-pressed', String(locked())); }, groups: [
-    toolGroup(iconAction('search', '查找与替换幻灯片', find), proof,
+    toolGroup(iconAction('replace', '查找与替换幻灯片', find), proof,
       ...compareFile(host, context, '演示文稿比对', () => visibleText(getDeck()), visibleText, '.pptx', toast),
-      iconAction('play', '朗读当前幻灯片', () => readAloud([current().title, current().subtitle, current().notes].filter(Boolean).join('。'), toast)),
+      iconAction('read-aloud', '朗读当前幻灯片', () => readAloud([current().title, current().subtitle, current().notes].filter(Boolean).join('。'), toast)),
       iconAction('comment', '插入、查看或删除批注', comments)),
-    toolGroup(agentTool('rule', 'Agent 校对演示文稿', '请校对这份演示文稿的文字，列出错别字和语病。', context),
-      agentTool('text', 'Agent 翻译演示文稿', '请先确认目标语言，再逐页翻译这份演示文稿。', context)),
-    toolGroup(...conversionTools(convert), lock, ...(context?.encrypt ? [iconAction('rule', '导出加密演示文稿', () => context.encrypt())] : [])),
+    toolGroup(agentTool('proofread', 'Agent 校对演示文稿', '请校对这份演示文稿的文字，列出错别字和语病。', context),
+      agentTool('translate', 'Agent 翻译演示文稿', '请先确认目标语言，再逐页翻译这份演示文稿。', context)),
+    toolGroup(...conversionTools(convert), lock, ...(context?.encrypt ? [iconAction('file-lock', '导出加密演示文稿', () => context.encrypt())] : [])),
   ] };
 }
 
 export function slideViews(work, preview, show) {
   const state = { view: 'normal', zoom: 100 };
-  const mode = iconSelect('outline', '幻灯片视图', [['normal', '普通视图'], ['sorter', '幻灯片浏览'], ['notes', '备注页'], ['reading', '阅读视图']], 'normal');
+  const mode = iconSelect('view-mode', '幻灯片视图', [['normal', '普通视图'], ['sorter', '幻灯片浏览'], ['notes', '备注页'], ['reading', '阅读视图']], 'normal');
   function setMode(value) {
     if (value === 'reading') { show.launch('current', 'reading'); mode.input.value = state.view; return; }
     state.view = value;
@@ -224,7 +224,7 @@ export function slideViews(work, preview, show) {
     preview.closest('.slide-scroll').classList.toggle('slide-enlarged', state.zoom > 100);
   }
   zoom.input.addEventListener('change', () => scale(zoom.input.value));
-  const switches = [['grid', '显示网格线', 'table'], ['guides', '显示参考线', 'center'], ['ruler', '显示标尺', 'align'], ['snap', '对象对齐网格', 'layout']]
+  const switches = [['grid', '显示网格线', 'grid-lines'], ['guides', '显示参考线', 'guides'], ['ruler', '显示标尺', 'ruler'], ['snap', '对象对齐网格', 'snap']]
     .map(([key, label, icon]) => {
       const button = iconAction(icon, label, () => {
         state[key] = !state[key];

@@ -312,9 +312,9 @@ export function slideShow(host, getDeck, getIndex, save) {
     onClose(callback) { dialog.addEventListener('close', callback); },
     close() { destroyed = true; clearAuto(); clearInterval(clock); stopListening?.(); dialog.close(); void audio?.close().catch(() => {}); },
     controls: [
-      toolGroup(iconAction('play', '从头开始放映', () => launch('start')), iconAction('play', '从当前页放映', () => launch()),
-        iconAction('notes', '演讲者视图', () => launch('current', 'presenter')), iconAction('layout', '放映设置', setup)),
-      toolGroup(iconAction('outline', '开始自定义放映', () => launch('custom')), iconAction('history', '排练计时', () => launch('start', 'rehearse'))),
+      toolGroup(iconAction('play-start', '从头开始放映', () => launch('start')), iconAction('play-current', '从当前页放映', () => launch()),
+        iconAction('presenter', '演讲者视图', () => launch('current', 'presenter')), iconAction('show-settings', '放映设置', setup)),
+      toolGroup(iconAction('play-list', '开始自定义放映', () => launch('custom')), iconAction('timer', '排练计时', () => launch('start', 'rehearse'))),
     ],
   };
 }

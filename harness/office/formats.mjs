@@ -14,7 +14,8 @@ import MarkdownIt from 'markdown-it';
 import { wordExtensions } from './word-schema.mjs';
 import { calculate } from './formula.mjs';
 import { embeddedImage, formats, generationData, limits, mindBorders, mindCard, mindBounds, mindConnector, mindFrames, mindLayouts, mindMarkers, mindShapes, mindThemes, officeLink, sheetName, slideLayouts, validColor } from './model.mjs';
-import { cellRange, rangeAddress, shownRow } from './sheet-tools.mjs';
+import { cellRange } from './sheet-tools.mjs';
+import { prepareSheetView } from './sheet-styles.mjs';
 import { exportSheetSettings, importSheetSettings } from './sheet-xlsx.mjs';
 import { clamp, slideImageFrame, slideDimensions, slideFonts, slideObject, slideObjectNames, slideShapes } from './slide-model.mjs';
 import { finishSlidePackage, nativeGraphicData, putSlideObject, readSlidePackage, readTransition } from './slide-package.mjs';
@@ -175,8 +176,10 @@ async function importFile(buffer, filename) {
       throw Error("思维导图需要一个中心主题和唯一的节点编号。");
     const shiftX = Math.max(0, 28 - Math.min(...content.nodes.map(node => node.x)));
     const shiftY = Math.max(0, 28 - Math.min(...content.nodes.map(node => node.y)));
-    const nodes = content.nodes.map(({ id, label, x, y, color, parent, marker, note, url, tag, image, fill, border, shape, boundary, summary }) =>
+    const nodes = content.nodes.map(({ id, label, x, y, color, parent, marker, note, url, tag, image, fill, border, shape, boundary, summary, task, branchOrder }) =>
       ({ id, label: label.slice(0, 180), x: x + shiftX, y: y + shiftY, color, parent,
+        ...(['todo', 'doing', 'done'].includes(task) ? { task } : {}),
+        ...(Number.isInteger(branchOrder) && branchOrder >= 0 && branchOrder < limits.nodes ? { branchOrder } : {}),
         ...(Object.hasOwn(mindMarkers, marker) ? { marker } : {}),
         ...(typeof note === 'string' && note ? { note: note.slice(0, 2000) } : {}),
         ...(typeof tag === 'string' && tag ? { tag: tag.slice(0, 24) } : {}),
@@ -539,6 +542,7 @@ async function exportFile(file, variant) {
     sheets.forEach((s, i) => {
       const ws = {};
       let maxRow = 0, maxCol = 0;
+      const calculationCache = new Map();
       Object.entries(s.cells || {}).forEach(([k, v]) => {
         if (!/^[A-Z]+\d+$/.test(k) || v === "") return;
         const raw = String(v);
@@ -547,8 +551,9 @@ async function exportFile(file, variant) {
         maxCol = Math.max(maxCol, pos.c);
         const kind = s.kinds?.[k];
         if (raw.startsWith('=') && kind !== 's') {
-          const value = calculate(k, s.cells);
-          ws[k] = { t: 'n', f: raw.slice(1), ...(typeof value === 'number' ? { v: value } : {}) };
+          const value = calculate(k, s.cells, undefined, calculationCache, s.kinds);
+          const error = typeof value === 'string' && /^#(?:REF!|DIV\/0!|N\/A|NAME\?|VALUE!|NUM!|CYCLE!|ERROR!|RANGE!)$/.test(value);
+          ws[k] = { t: error || typeof value === 'number' ? 'n' : 'str', f: raw.slice(1), ...(!error && { v: value }) };
         } else if (kind === 'b') {
           ws[k] = { t: 'b', v: raw === 'true' };
         } else if (kind !== 's' && /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(raw) && Number.isFinite(Number(raw))) {
@@ -571,11 +576,7 @@ async function exportFile(file, variant) {
         e: { r: maxRow, c: maxCol }
       });
       ws["!cols"] = Array.from({ length: maxCol + 1 }, () => ({ wch: 20 }));
-      const filter = cellRange(s.filter?.range);
-      if (filter) {
-        ws['!autofilter'] = { ref: rangeAddress(filter) };
-        ws['!rows'] = Array.from({ length: filter.bottom + 1 }, (_, row) => shownRow(s, row) ? undefined : { hidden: true });
-      }
+      prepareSheetView(ws,s);
       const base = sheetName(s.name, '工作表 ' + (i + 1));
       let name = base;
       for (let n = 2; names.has(name.toLowerCase()); n++) {
@@ -622,7 +623,7 @@ async function exportFile(file, variant) {
       slide.addText(s.title, {
         objectName: "togedoc-title-" + s.layout,
         x: .8*sx,
-        y: (s.layout === "statement" ? 2 : 1.5)*sy,
+        y: (s.objects?.length && s.layout === "content" ? .55 : s.layout === "statement" ? 2 : 1.5)*sy,
         w: (s.image ? 7 : 11.5)*sx,
         h: (s.layout === "content" ? 1 : 2.2)*sy,
         fit: "shrink",

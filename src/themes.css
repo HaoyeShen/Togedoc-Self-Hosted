@@ -110,7 +110,7 @@
   color:var(--palette-ink); background-color:var(--palette-surface); border-color:var(--palette-border);
 }
 [data-theme] :is(.togedoc-edit-menu button:hover,.togedoc-edit-menu button:focus-visible,.office-button:hover,.office-icon-action:hover) { background-color:var(--palette-selected); color:var(--palette-link); }
-[data-theme] :is(.office-button,.office-icon-action,.office-icon-control,.office-ribbon-section,.office-input,.office-form label,.office-dialog label,.office-toolbar-label) {color:var(--palette-ink); border-color:var(--palette-border);}
+[data-theme] :is(.office-button,.office-input,.office-form label,.office-dialog label,.office-toolbar-label) {color:var(--palette-ink); border-color:var(--palette-border);}
 [data-theme] :is(.office-editor-toolbar,.office-document-head,.office-ribbon-row,.office-ribbon-sections,.office-view-bar,.sheet-formula-bar,.sheet-tabs,.office-dialog-footer) {background-color:var(--palette-soft);color:var(--palette-secondary);border-color:var(--palette-border);}
 [data-theme] :is(.office-input,.office-dialog input:not([type=color],[type=radio],[type=checkbox]),.office-dialog select,.office-dialog textarea,.office-button:not(.primary)) {background-color:var(--palette-surface);color:var(--palette-ink);border-color:var(--palette-border);}
 [data-theme] :is(.office-muted,.office-toolbar-label,.office-ribbon-row small) {color:var(--palette-muted);}

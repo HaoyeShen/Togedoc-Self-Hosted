@@ -581,11 +581,11 @@ export default function WordProRibbon({
 
       pagePanels.layout.append(
         toolGroup(
-          iconAction("layout", "纸张与页边距", editPageSettings),
-          iconAction("divider", "插入分页符", () => insertBlock({ type: "pageBreak" })),
-          iconAction("notes", "页眉、页脚与页码", editPageText),
+          iconAction("margins", "纸张与页边距", editPageSettings),
+          iconAction("page-break", "插入分页符", () => insertBlock({ type: "pageBreak" })),
+          iconAction("header-footer", "页眉、页脚与页码", editPageText),
           iconAction("palette", "编辑 Word 主题", editTheme),
-          iconAction("outline", "章节导航", navigateSections),
+          iconAction("chapters", "章节导航", navigateSections),
         ),
         ...layoutCommands.groups,
       );

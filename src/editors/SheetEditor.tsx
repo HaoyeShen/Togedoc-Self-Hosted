@@ -7,6 +7,8 @@ import FontColor from "../components/FontColor";
 import { copy } from "../api";
 import {
   Plus,
+  BetweenHorizontalStart,
+  BetweenVerticalStart,
   Sigma,
   Table2,
   ArrowDownAZ,
@@ -232,14 +234,14 @@ export default function SheetEditor({
           disabled={!editable || rows >= 1000}
           onClick={() => meta.set("rows", Math.min(rows + 10, 1000))}
         >
-          <Plus size={15} />
+          <BetweenHorizontalStart size={16} />
           添加 10 行
         </button>
         <button
           disabled={!editable || cols >= 100}
           onClick={() => meta.set("columns", cols + 1)}
         >
-          <Plus size={15} />
+          <BetweenVerticalStart size={16} />
           添加列
         </button>
         <i />

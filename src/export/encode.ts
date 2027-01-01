@@ -1,4 +1,6 @@
 import * as XLSX from "xlsx";
+import JSZip from "jszip";
+import { writeCellStyles, prepareSheetView, needsSheetStyles } from "../desktop-office/sheet-styles.mjs";
 import { calculate } from "../formula.js";
 import pptxgen from "pptxgenjs";
 import {
@@ -192,23 +194,30 @@ export async function encodeFile(
       const ws: any = {};
       let maxRow = 0,
         maxCol = 0;
+      const cache = new Map<string, string | number>();
       Object.entries(s.cells || {}).forEach(([k, v]) => {
         if (!/^[A-Z]+\d+$/.test(k) || v === "") return;
         const raw = String(v);
         const pos = XLSX.utils.decode_cell(k);
         maxRow = Math.max(maxRow, pos.r);
         maxCol = Math.max(maxCol, pos.c);
-        ws[k] = raw.startsWith("=")
-          ? { t: "n", f: raw.slice(1), v: Number(calculate(k, s.cells)) || 0 }
-          : raw.trim() !== "" && Number.isFinite(Number(raw))
+        if (raw.startsWith("=") && s.kinds?.[k] !== "s") {
+          const value = calculate(k, s.cells, undefined, cache, s.kinds);
+          const error = typeof value === "string" && /^#(?:REF!|DIV\/0!|N\/A|NAME\?|VALUE!|NUM!|CYCLE!|ERROR!|RANGE!)$/.test(value);
+          ws[k] = { t: error || typeof value === "number" ? "n" : "str", f: raw.slice(1), ...(!error && { v: value }) };
+        } else {
+          ws[k] = s.kinds?.[k] !== "s" && raw.trim() !== "" && Number.isFinite(Number(raw))
             ? { t: "n", v: Number(raw) }
             : { t: "s", v: raw };
+        }
+        if (ws[k].t === "n" && typeof s.numberFormats?.[k] === "string") ws[k].z = s.numberFormats[k];
       });
       ws["!ref"] = XLSX.utils.encode_range({
         s: { r: 0, c: 0 },
         e: { r: maxRow, c: maxCol },
       });
       ws["!cols"] = Array.from({ length: maxCol + 1 }, () => ({ wch: 20 }));
+      prepareSheetView(ws, s);
       const base =
         String(s.name || `工作表 ${i + 1}`)
           .replace(/[\\/?*\[\]:]/g, "")
@@ -222,8 +231,15 @@ export async function encodeFile(
       usedNames.add(name.toLowerCase());
       XLSX.utils.book_append_sheet(book, ws, name);
     });
+    const sheets = [content, ...(content.extraSheets || [])];
+    let bytes = new Uint8Array(XLSX.write(book, { type: "array", bookType: "xlsx" }));
+    if (sheets.some(needsSheetStyles)) {
+      const zip = await JSZip.loadAsync(bytes);
+      await writeCellStyles(zip, sheets);
+      bytes = new Uint8Array(await zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" }));
+    }
     return {
-      bytes: new Uint8Array(XLSX.write(book, { type: "array", bookType: "xlsx" })),
+      bytes,
       mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       ext: "xlsx",
     };
@@ -240,17 +256,22 @@ export async function encodeFile(
     };
     content.slides.forEach((s: any, i: number) => {
       const slide = pptx.addSlide();
-      slide.background = { color: s.color.replace("#", "") };
+      const objects = Array.isArray(s.objects) ? s.objects.slice(0,50) : [];
+      const number = (value: unknown, fallback: number, min = 0) =>
+        typeof value === "number" && Number.isFinite(value) ? Math.min(100,Math.max(min,value)) : fallback;
+      slide.hidden = Boolean(s.hidden);
+      slide.background = { color: officeColor(s.color) || "FFFFFF" };
       slide.addText(s.title, {
-        objectName: "togedoc-title",
+        objectName: "togedoc-title-" + (s.layout || "content"),
         x: 0.8,
-        y: s.layout === "statement" ? 2 : 1.5,
+        y: objects.length && s.layout === "content" ? .55 : s.layout === "statement" ? 2 : 1.5,
         w: s.image ? 7 : 11.5,
-        h: 2.5,
+        h: objects.length && s.layout === "content" ? 1 : 2.5,
+        fit: "shrink",
         fontSize: s.layout === "content" ? 32 : 42,
         bold: true,
         fontFace: "Microsoft YaHei",
-        color: officeColor(s.titleColor) || "456236",
+        color: officeColor(s.titleColor) || "0F172A",
         breakLine: false,
         margin: 0,
       });
@@ -262,12 +283,42 @@ export async function encodeFile(
         h: 2,
         fontSize: 18,
         fontFace: "Microsoft YaHei",
-        color: officeColor(s.bodyColor) || "526456",
+        color: officeColor(s.bodyColor) || "475569",
         margin: 0,
         paraSpaceAfter: 10,
       });
       if (s.image?.startsWith("data:image/"))
-        slide.addImage({ data: s.image, x: 8.7, y: 1.5, w: 3.8, h: 4.2 });
+        slide.addImage({ data: s.image, objectName: "togedoc-primary-picture",
+          x: number(s.imageX,65,-100)*2/15, y: number(s.imageY,23,-100)*.075,
+          w: number(s.imageWidth,30,1)*2/15, h: number(s.imageHeight,58,1)*.075 });
+      // Keep the template's text, shapes and slide links editable in PowerPoint.
+      const shapes = ["rect","roundRect","ellipse","triangle","diamond","rightArrow","hexagon","star5","chevron","heart"] as const;
+      objects.forEach((object: any, index: number) => {
+        if (!object || typeof object !== "object") return;
+        const destination = object.actionSlide ? content.slides.findIndex((target: any) => target.id === object.actionSlide) : -1;
+        const frame = {
+          x: number(object.x,0)*2/15, y: number(object.y,0)*.075,
+          w: number(object.width,25,.1)*2/15, h: number(object.height,15,.1)*.075,
+          rotate: Number.isFinite(object.rotation) ? (object.rotation % 360 + 360) % 360 : 0,
+          objectName: "togedoc-object-" + object.type + "-" + index,
+          ...(destination >= 0 && { hyperlink: { slide: destination+1 } }),
+        };
+        const shape = shapes.find(type => type === object.type);
+        if (shape) {
+          slide.addShape(shape, { ...frame, fill:{ color:officeColor(object.fill) || "95BAFF" },
+            line:{ color:officeColor(object.line) || "355FA9", width:1 } });
+        } else if (object.type === "text" || object.type === "wordart") {
+          const text = String(object.text ?? "");
+          const value = object.listStyle === "bullet" ? text.split("\n").map(line => "• " + line).join("\n") : text;
+          slide.addText(value, { ...frame, margin:0, fit:"shrink",
+            fontSize: number(object.size,18,6), bold:!!object.bold, italic:!!object.italic,
+            underline:object.underline ? { style:"sng" } : undefined, fontFace:object.font || "Microsoft YaHei",
+            color:officeColor(object.color) || "0F172A", align:object.align || "left",
+            valign:object.valign === "mid" ? "middle" : object.valign === "bottom" ? "bottom" : "top" });
+        } else if (object.type === "picture" && /^data:image\/(png|jpeg|gif);base64,/.test(object.data)) {
+          slide.addImage({ ...frame, data:object.data });
+        }
+      });
       slide.addText(
         `${String(i + 1).padStart(2, "0")} / ${String(content.slides.length).padStart(2, "0")}`,
         {
@@ -277,7 +328,7 @@ export async function encodeFile(
           w: 1,
           h: 0.2,
           fontSize: 9,
-          color: "526456",
+          color: "64748B",
         },
       );
       if (s.notes) slide.addNotes(s.notes);

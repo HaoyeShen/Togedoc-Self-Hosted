@@ -27,9 +27,11 @@ await compare('src/components','office/renderer/studio',[
   'studio-locale.ts', 'studio-paper.ts','studio-motion.ts','FontColor.tsx','ContextMenu.tsx',
 ]);
 await compare('src/desktop-office/renderer','office/renderer',[
-  'context-actions.mjs', 'ui.mjs', 'slide.mjs', 'slide-show.mjs',
+  'context-actions.mjs', 'icons.mjs', 'ui.mjs', 'slide.mjs', 'slide-show.mjs',
+  'editor-history.mjs', 'tool-finder.mjs', 'mind.mjs', 'mind-export.mjs', 'outline-dialog.mjs', 'slide-compose.mjs', 'slide-arrange.mjs',
+  'sheet.mjs', 'sheet-data.mjs',
 ]);
-await compare('src/desktop-office', 'office', ['word-pages.mjs']);
+await compare('src/desktop-office', 'office', ['word-pages.mjs','mind-tools.mjs','mind-transfer.mjs','outline.mjs','sheet-operations.mjs','sheet-styles.mjs','sheet-tools.mjs','slide-layouts.mjs','formula.mjs']);
 await compare('public/assets', 'public/assets', ['studio-public-sans.woff2','studio-public-sans-OFL.txt']);
 await compare('public/assets/optimized', 'public/assets/optimized',
   (await readdir(join(web, 'public/assets/optimized'))).filter(name => name.endsWith('.webp')));

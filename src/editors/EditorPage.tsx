@@ -8,6 +8,7 @@ import {
   ChevronDown,
   Cloud,
   Download,
+  FileDown,
   History,
   MessageSquare,
   Users,
@@ -551,7 +552,7 @@ export default function EditorPage({
                     href={`/api/files/${id}/download?original=1`}
                     onClick={() => setExportMenu(false)}
                   >
-                    <Download size={15} />
+                    <FileDown size={15} />
                     下载原始文件
                   </a>
                 )}

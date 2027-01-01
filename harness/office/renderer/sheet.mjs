@@ -1,6 +1,10 @@
+import { toolFinder } from './tool-finder.mjs';
+import { uuidv4 } from 'lib0/random';
+import { sheetData } from './sheet-data.mjs';
+import { conditionalColors, copyCells, pasteCells, readClipboard, forRange, selectionStats } from '../sheet-operations.mjs';
 import { colIndex, colName } from '../formula.mjs';
 import { emptySheet, limits, numberFormats, sheetName, sheetsOf, workbook, validColor } from '../model.mjs';
-import { allowedCellValue, cellRange, listRule, rangeAddress, sheetCell as keyOf, sheetValue, shownRow } from '../sheet-tools.mjs';
+import { allowedCellValue, cellRange, listRule, rangeAddress, rangeContains, sheetCell as keyOf, sheetValue, shownRow } from '../sheet-tools.mjs';
 import { action, editDialog, el, field, iconAction, iconColor, iconSelect, selectField, toolGroup, toolPages } from './ui.mjs';
 import { sheetChartEditor } from './sheet-charts.mjs';
 
@@ -9,6 +13,10 @@ const columnPage = 12;
 const sortText = new Intl.Collator('zh-CN', { numeric: true });
 
 export function sheetEditor(host, file, save, toast, context) {
+  let endpoint;
+  let drag;
+  let cache = new Map();
+  const lifecycle = new AbortController();
   let sheets = sheetsOf(file.content);
   let index = 0;
   let row = 0;
@@ -25,6 +33,9 @@ export function sheetEditor(host, file, save, toast, context) {
   const scroller = el('div', 'sheet-scroll');
   const bar = el('div', 'sheet-formula-bar');
   const tabs = el('div', 'sheet-tabs');
+  const summary = el('div', 'sheet-selection-stats');
+  summary.setAttribute('role','status');
+  summary.hidden = true;
   const name = field('input', '工作表名称', current().name);
   const address = field('input', '单元格地址', 'A1');
   const formula = field('input', '公式栏');
@@ -40,17 +51,34 @@ export function sheetEditor(host, file, save, toast, context) {
   const stats = iconSelect('sigma', '插入统计公式',
     [['', '选择统计公式'], ['SUM', '求和'], ['AVERAGE', '平均值'], ['MEDIAN', '中位数'], ['MIN', '最小值'], ['MAX', '最大值'], ['COUNT', '数字计数']], '');
 
+  function selection() {
+    const r = endpoint?.row ?? row, c = endpoint?.column ?? column;
+    return { area: { top:Math.min(r,row), bottom:Math.max(r,row), left:Math.min(c,column), right:Math.max(c,column) },
+      multiple: r !== row || c !== column };
+  }
+
+  function selectArea(area) {
+    row = area.top;
+    column = area.left;
+    endpoint = { row:area.bottom,column:area.right };
+    const oldTop = top, oldLeft = left;
+    clampGrid();
+    if (oldTop !== top || oldLeft !== left) renderGrid();
+    else updateSelection();
+  }
+
   function updateCellStyle(patch) {
     finishCellEdit();
     const sheet = current();
     sheet.styles ??= {};
-    const key = keyOf(row, column);
-    const next = { ...(sheet.styles[key] || {}), ...patch };
-    for (const [k, v] of Object.entries(next)) {
-      if (v === false || v === '' || v === null || v === undefined) delete next[k];
-    }
-    if (Object.keys(next).length) sheet.styles[key] = next;
-    else delete sheet.styles[key];
+    forRange(sheet,selection().area,key => {
+      const next = { ...(sheet.styles[key] || {}), ...patch };
+      for (const [k, v] of Object.entries(next)) {
+        if (v === false || v === '' || v === null || v === undefined) delete next[k];
+      }
+      if (Object.keys(next).length) sheet.styles[key] = next;
+      else delete sheet.styles[key];
+    });
     store();
     renderGrid();
   }
@@ -65,19 +93,19 @@ export function sheetEditor(host, file, save, toast, context) {
   });
   const textColor = iconColor('text', '单元格文字颜色', '#0f172a');
   textColor.input.addEventListener('input', () => updateCellStyle({ color: textColor.input.value }));
-  const fillColor = iconColor('palette', '单元格填充色', '#eff6ff');
+  const fillColor = iconColor('fill', '单元格填充色', '#eff6ff');
   fillColor.input.addEventListener('input', () => updateCellStyle({ background: fillColor.input.value }));
   const cellAlign = iconSelect('align', '单元格对齐', [['left', '左对齐'], ['center', '居中'], ['right', '右对齐']], 'left');
   cellAlign.input.addEventListener('change', () => updateCellStyle({ align: cellAlign.input.value }));
-  const clearStyleBtn = iconAction('erase', '清除单元格样式', () => {
+  const clearStyleBtn = iconAction('clear-format', '清除单元格样式', () => {
     finishCellEdit();
     const sheet = current();
-    const key = keyOf(row, column);
-    if (sheet.styles?.[key]) {
-      delete sheet.styles[key];
-      store();
-      renderGrid();
-    }
+    forRange(sheet,selection().area,key => {
+      if (sheet.styles) delete sheet.styles[key];
+      if (sheet.numberFormats) delete sheet.numberFormats[key];
+    });
+    store();
+    renderGrid();
   });
 
   function syncHistory() {
@@ -85,6 +113,8 @@ export function sheetEditor(host, file, save, toast, context) {
     redo.disabled = historyIndex >= history.length - 1;
   }
   function store() {
+    cache.clear();
+    for (const sheet of sheets.slice(1)) sheet.id ||= uuidv4();
     file.content = workbook(sheets);
     history.splice(historyIndex + 1);
     history.push(structuredClone(file.content));
@@ -97,6 +127,8 @@ export function sheetEditor(host, file, save, toast, context) {
     const next = historyIndex + change;
     if (next < 0 || next >= history.length) return;
     historyIndex = next;
+    endpoint = undefined;
+    cache.clear();
     file.content = structuredClone(history[next]);
     sheets = sheetsOf(file.content);
     index = Math.min(index, sheets.length - 1);
@@ -131,7 +163,9 @@ export function sheetEditor(host, file, save, toast, context) {
   }
   const clear = iconAction('erase', '清空选中单元格', () => {
     finishCellEdit();
-    if (!setValue(keyOf(row, column), '')) return;
+    let changed = false;
+    forRange(current(),selection().area,key => { if (setValue(key,'')) changed = true; });
+    if (!changed) return;
     store();
     refreshValues();
   });
@@ -139,9 +173,10 @@ export function sheetEditor(host, file, save, toast, context) {
     finishCellEdit();
     const sheet = current();
     sheet.numberFormats ??= {};
-    const address = keyOf(row, column);
-    if (format.input.value) sheet.numberFormats[address] = format.input.value;
-    else delete sheet.numberFormats[address];
+    forRange(sheet,selection().area,key => {
+      if (format.input.value) sheet.numberFormats[key] = format.input.value;
+      else delete sheet.numberFormats[key];
+    });
     store();
     refreshValues();
   });
@@ -161,13 +196,13 @@ export function sheetEditor(host, file, save, toast, context) {
     if (commitValue(row, column, '=' + method + '(' + range.join(':') + ')')) refreshValues();
   });
   const filterButton = iconAction('filter', '筛选数据', () => arrange(true));
-  const clearFilter = iconAction('close', '清除筛选', () => {
+  const clearFilter = iconAction('filter-off', '清除筛选', () => {
     delete current().filter;
     store();
     renderGrid();
   });
-  const freeze = iconAction('pin', '冻结窗格', freezePanes);
-  const quickFreezeRow = iconAction('heading', '一键冻结首行', () => {
+  const freeze = iconAction('freeze', '冻结窗格', freezePanes);
+  const quickFreezeRow = iconAction('freeze-row', '一键冻结首行', () => {
     const sheet = current();
     const isFrozen = (sheet.freeze?.rows ?? 0) === 1;
     sheet.freeze = { rows: isFrozen ? 0 : 1, columns: sheet.freeze?.columns ?? 0 };
@@ -175,28 +210,58 @@ export function sheetEditor(host, file, save, toast, context) {
     renderGrid();
     toast(isFrozen ? '已取消首行冻结。' : '已冻结第 1 行。');
   });
-  const findReplaceBtn = iconAction('search', '查找与替换', findReplaceCells);
-  const showFormulasBtn = iconAction('sigma', '显示公式', () => {
+  const findReplaceBtn = iconAction('replace', '查找与替换', findReplaceCells);
+  const showFormulasBtn = iconAction('formula', '显示公式', () => {
     showFormulas = !showFormulas;
     showFormulasBtn.setAttribute('aria-pressed', String(showFormulas));
     refreshValues();
   });
   showFormulasBtn.setAttribute('aria-pressed', 'false');
-  const exportCsvBtn = iconAction('notes', '导出 CSV (.csv)', exportCsv);
+  const exportCsvBtn = iconAction('csv', '导出 CSV (.csv)', exportCsv);
   const note = iconAction('comment', '编辑单元格批注', editNote);
-  const choose = iconAction('down', '从下拉列表填入', chooseValue);
-  const charts = sheetChartEditor(host, current, usedRange, store);
+  const choose = iconAction('list-pick', '从下拉列表填入', chooseValue);
+  const suggestedRange = () => selection().multiple ? rangeAddress(selection().area) : usedRange();
+  const charts = sheetChartEditor(host, current, suggestedRange, store);
+  const data = sheetData(host, {
+    current, selection, usedRange, toast, finish:finishCellEdit, active:() => ({row,column}),
+    update(replacement) {
+      if (replacement) {
+        sheets[index] = replacement;
+        endpoint = undefined;
+        clampGrid();
+      }
+      store();
+      renderGrid();
+    },
+    applyValue(r,c,value) {
+      commitValue(r,c,value);
+      navigate(r,c);
+      refreshValues();
+    },
+    append(sheet) {
+      if (sheets.length >= limits.sheets) return '工作表数量已达上限。';
+      const base = sheet.name;
+      let n = 2;
+      while (sheets.some(item => item.name.toLowerCase() === sheet.name.toLowerCase())) sheet.name = base + ' ' + n++;
+      sheets.push(sheet);
+      store();
+      selectSheet(sheets.length - 1);
+    },
+  });
   toolPages(tools, [
-    ['常用与公式', 'sigma', toolGroup(undo, redo), toolGroup(clear, stats.control, showFormulasBtn, format.control, findReplaceBtn)],
-    ['单元格样式', 'bold', toolGroup(boldBtn, italicBtn, cellAlign.control), toolGroup(textColor.control, fillColor.control, clearStyleBtn)],
-    ['排序与筛选', 'filter', toolGroup(iconAction('sort', '排序数据', () => arrange(false)), filterButton, clearFilter)],
-    ['数据验证与批注', 'rule', toolGroup(iconAction('rule', '设置下拉列表验证', editValidation), choose, note)],
+    ['常用与公式', 'formula-tab', toolGroup(undo, redo), toolGroup(clear, stats.control, data.functions, showFormulasBtn, format.control, findReplaceBtn)],
+    ['单元格样式', 'cell-style', toolGroup(boldBtn, italicBtn, cellAlign.control), toolGroup(textColor.control, fillColor.control, clearStyleBtn)],
+    ...data.groups,
+    ['排序与筛选', 'sort-filter', toolGroup(iconAction('sort', '排序数据', () => arrange(false)), filterButton, clearFilter)],
+    ['数据验证与批注', 'rule', toolGroup(iconAction('validation', '设置下拉列表验证', editValidation), choose, note)],
     ['工作表与视图', 'table', toolGroup(addRows, addColumns, quickFreezeRow, freeze, exportCsvBtn),
       toolGroup(rowPrevious, rowNext, columnPrevious, columnNext, range)],
     ['图表', 'chart', charts.controls],
   ], name);
   bar.append(address, el('span', 'sheet-fx', 'ƒx'), formula);
-  host.append(tools, bar, scroller, charts.panel, tabs);
+  host.append(tools, bar, scroller, charts.panel, summary, tabs);
+
+  const stopFinder = toolFinder(host, tools);
 
   function findReplaceCells() {
     finishCellEdit();
@@ -263,7 +328,7 @@ export function sheetEditor(host, file, save, toast, context) {
     finishCellEdit();
     const sheet = current();
     const original = filtering ? sheet.filter : null;
-    const area = field('input', '数据范围', original?.range || usedRange());
+    const area = field('input', '数据范围', original?.range || suggestedRange());
     const by = field('input', '依据列', colName(original?.column ?? column));
     const heading = field('input', '首行为标题');
     heading.type = 'checkbox';
@@ -349,7 +414,7 @@ export function sheetEditor(host, file, save, toast, context) {
   function editValidation() {
     finishCellEdit();
     const sheet = current(), existing = listRule(sheet, row, column);
-    const area = field('input', '验证范围', existing?.range ?? keyOf(row, column));
+    const area = field('input', '验证范围', selection().multiple ? rangeAddress(selection().area) : existing?.range ?? keyOf(row, column));
     const input = field('textarea', '列表选项', existing?.options.join('\n') ?? '');
     editDialog(host, '设置下拉列表验证', [['验证范围', area], ['每行一个选项（留空移除规则）', input]], () => {
       const target = cellRange(area.value, sheet.rows, sheet.columns);
@@ -414,7 +479,7 @@ export function sheetEditor(host, file, save, toast, context) {
         suffix = ' 副本 ' + number++;
         copyName = original.name.slice(0, 31 - suffix.length) + suffix;
       }
-      sheets.splice(index + 1, 0, { ...structuredClone(original), name: copyName });
+      sheets.splice(index + 1, 0, { ...structuredClone(original), id:uuidv4(), name: copyName });
       store();
       selectSheet(index + 1);
     });
@@ -428,6 +493,8 @@ export function sheetEditor(host, file, save, toast, context) {
   }
 
   function selectSheet(next) {
+    endpoint = undefined;
+    cache.clear();
     index = next;
     row = column = top = left = 0;
     name.value = current().name || '工作表 ' + (index + 1);
@@ -443,6 +510,7 @@ export function sheetEditor(host, file, save, toast, context) {
   }
 
   function navigate(nextRow, nextColumn, focus = false) {
+    endpoint = undefined;
     row = Math.max(0, Math.min(nextRow, current().rows - 1));
     column = Math.max(0, Math.min(nextColumn, current().columns - 1));
     const newTop = Math.floor(row / rowPage) * rowPage;
@@ -457,7 +525,9 @@ export function sheetEditor(host, file, save, toast, context) {
 
   function updateSelection() {
     const key = keyOf(row, column);
-    address.value = key;
+    const selected = selection();
+    address.value = selected.multiple ? rangeAddress(selected.area) : key;
+    data.sync(selected);
     formula.value = current().cells[key] ?? '';
     format.input.value = current().numberFormats?.[key] || '';
     const st = current().styles?.[key] || {};
@@ -468,7 +538,35 @@ export function sheetEditor(host, file, save, toast, context) {
     cellAlign.input.value = st.align || 'left';
     choose.disabled = !listRule(current(), row, column);
     note.setAttribute('aria-pressed', String(Boolean(current().notes?.[key])));
-    for (const [id, input] of gridInputs) input.classList.toggle('selected', key === id);
+    for (const [id, input] of gridInputs) {
+      const pos = cellRange(id);
+      input.classList.toggle('selected', key === id);
+      input.parentElement.classList.toggle('sheet-in-range', selected.multiple && rangeContains(selected.area, pos.top, pos.left));
+    }
+    updateStats();
+  }
+
+  function updateStats() {
+    const {area,multiple} = selection();
+    summary.hidden = !multiple;
+    if (!multiple) return;
+    const labels = { count:'计数', total:'求和', average:'平均值', min:'最小值', max:'最大值' };
+    const stats = selectionStats(current(),area,cache);
+    summary.replaceChildren(...Object.entries(stats).map(([key,value]) => {
+      const group = el('span');
+      group.append(el('span','',labels[key]),el('strong','',Number(value.toPrecision(12)).toLocaleString(undefined,{maximumFractionDigits:8})));
+      return group;
+    }));
+  }
+
+  function highlight() {
+    const colors = conditionalColors(current(),cache);
+    for (const [key,input] of gridInputs) {
+      const cell = input.parentElement;
+      cell.classList.toggle('sheet-matched',colors.has(key));
+      if (colors.has(key)) cell.style.setProperty('--sheet-match',colors.get(key));
+      else cell.style.removeProperty('--sheet-match');
+    }
   }
 
   function setValue(key, value) {
@@ -493,7 +591,7 @@ export function sheetEditor(host, file, save, toast, context) {
     const sheet = current();
     if (showFormulas && String(sheet.cells[key] ?? '').startsWith('=')) return sheet.cells[key];
     if (sheet.kinds?.[key] === 's') return sheet.cells[key] ?? '';
-    const value = sheetValue(sheet, key);
+    const value = sheetValue(sheet, key, cache);
     const formatter = formatters.get(sheet.numberFormats?.[key]);
     if (formatter && value !== '' && Number.isFinite(Number(value))) return formatter.format(Number(value));
     return value;
@@ -504,28 +602,122 @@ export function sheetEditor(host, file, save, toast, context) {
       if (document.activeElement !== input) input.value = display(key);
     }
     formula.value = current().cells[keyOf(row, column)] ?? '';
+    highlight();
+    updateStats();
     charts.refresh();
   }
 
+  // Keep the richer representation inside this editor. The OS clipboard only
+  // carries plain TSV and an opaque identifier, never hidden data or styles.
+  const cellFormat = 'application/x-togedoc-cell-range';
+  let copied;
   function paste(event) {
     const text = event.clipboardData?.getData('text/plain');
-    if (!text || !/[\t\n]/.test(text)) return;
+    if (text == null) return;
+    const local = copied && event.clipboardData.getData(cellFormat) === copied.id &&
+      text.replace(/\r\n?/g,'\n') === copied.text.replace(/\r\n?/g,'\n');
+    const { area, multiple } = selection();
+    if (!local && (!text || !multiple && event.target !== scroller && !/[\t\n\r]/.test(text))) return;
     event.preventDefault();
-    const rows = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').slice(0, limits.rows - row)
-      .map(line => line.split('\t').slice(0, limits.columns - column));
-    if (rows.some((values, y) => values.some((value, x) => !allowedCellValue(current(), row + y, column + x, value)))) {
-      toast('粘贴内容中有单元格值未通过下拉列表验证。');
-      return;
-    }
-    rows.forEach((columns, y) => {
-      current().columns = Math.max(current().columns, column + columns.length);
-      columns.forEach((value, x) => setValue(keyOf(row + y, column + x), value));
-    });
-    current().rows = Math.max(current().rows, row + rows.length);
+    let result;
+    try {
+      const rows = local ? copied.rows : !/[\t\n\r]/.test(text) ? [[{value:text}]] : readClipboard(text);
+      result = pasteCells(current(),area,rows);
+    } catch (error) { toast(error.message); return; }
+    if (!result) return;
+    row = result.top;
+    column = result.left;
+    endpoint = {row:result.bottom,column:result.right};
     store();
     renderGrid();
-    gridInputs.get(keyOf(row, column))?.focus();
+    scroller.focus({preventScroll:true});
   }
+
+  function extend(r, c) {
+    const nextRow = Math.max(0,Math.min(current().rows-1,r));
+    const nextColumn = Math.max(0,Math.min(current().columns-1,c));
+    if (endpoint?.row === nextRow && endpoint?.column === nextColumn) return;
+    endpoint = {row:nextRow, column:nextColumn};
+    updateSelection();
+  }
+  function copyRange(event) {
+    if (!selection().multiple || !event.clipboardData) return;
+    copied = { ...copyCells(current(),selection().area,display), id:uuidv4() };
+    event.preventDefault();
+    event.clipboardData.setData('text/plain',copied.text);
+    event.clipboardData.setData(cellFormat,copied.id);
+  }
+  scroller.addEventListener('copy',copyRange);
+  scroller.tabIndex = -1;
+  scroller.addEventListener('pointerdown',event => {
+    if (event.button !== 0 || event.target.closest('dialog')) return;
+    const cell = event.target.closest('td[data-cell]');
+    if (!cell) return;
+    const pos = cellRange(cell.dataset.cell);
+    if (event.shiftKey) {
+      event.preventDefault();
+      finishCellEdit();
+      scroller.focus({preventScroll:true});
+      extend(pos.top,pos.left);
+    } else {
+      endpoint = undefined;
+      if (event.target === document.activeElement) updateSelection();
+    }
+    if (event.pointerType !== 'touch') drag = { pointer:event.pointerId, row:pos.top, column:pos.left };
+  });
+  scroller.addEventListener('pointermove',event => {
+    if (!drag || drag.pointer !== event.pointerId || !(event.buttons & 1)) return;
+    const cell = document.elementFromPoint(event.clientX,event.clientY)?.closest('td[data-cell]');
+    if (!cell || !scroller.contains(cell)) return;
+    const pos = cellRange(cell.dataset.cell);
+    if (!drag.active && pos.top === drag.row && pos.left === drag.column) return;
+    if (!drag.active) {
+      finishCellEdit();
+      scroller.focus({preventScroll:true});
+      drag.active = true;
+    }
+    event.preventDefault();
+    extend(pos.top,pos.left);
+  });
+  const stopDrag = () => { drag = null; };
+  for (const event of ['pointerup','pointercancel','blur']) window.addEventListener(event,stopDrag,{signal:lifecycle.signal});
+  scroller.addEventListener('paste',event => { if (event.target === scroller) paste(event); });
+  scroller.addEventListener('keydown',event => {
+    if (event.isComposing || event.defaultPrevented || event.altKey) return;
+    const modifier = event.metaKey || event.ctrlKey;
+    const key = event.key.toLowerCase();
+    const { multiple } = selection();
+    if (modifier && (key === 'd' || key === 'r') && multiple) {
+      event.preventDefault();
+      (key === 'd' ? data.down : data.right).click();
+    } else if (modifier && key === 'a' && (event.target === scroller || multiple || !event.target.value)) {
+      event.preventDefault();
+      finishCellEdit();
+      scroller.focus({preventScroll:true});
+      selectArea(cellRange(usedRange()));
+    } else if (modifier && (key === 'z' || key === 'y') && (event.target === scroller || event.target.value === (current().cells[keyOf(row,column)] ?? ''))) {
+      event.preventDefault();
+      finishCellEdit();
+      restoreHistory(key === 'y' || event.shiftKey ? 1 : -1);
+      scroller.focus({preventScroll:true});
+    } else if (event.shiftKey && ['ArrowLeft','ArrowRight','ArrowDown','ArrowUp'].includes(event.key)) {
+      event.preventDefault();
+      finishCellEdit();
+      scroller.focus({preventScroll:true});
+      extend((endpoint?.row ?? row) + (key === 'arrowdown') - (key === 'arrowup'),
+        (endpoint?.column ?? column) + (key === 'arrowright') - (key === 'arrowleft'));
+      gridInputs.get(keyOf(endpoint.row,endpoint.column))?.scrollIntoView({block:'nearest',inline:'nearest'});
+    } else if (multiple && (key === 'delete' || key === 'backspace')) {
+      event.preventDefault();
+      clear.click();
+    } else if (key === 'escape' && event.target === scroller) {
+      event.preventDefault();
+      navigate(row,column,true);
+    } else if (key === 'enter' && event.target === scroller) {
+      event.preventDefault();
+      navigate(row,column,true);
+    }
+  },true);
 
   scroller.addEventListener('togedoc:edit-actions', event => {
     if (gridInputs.get(keyOf(row, column)) !== event.target) return;
@@ -534,7 +726,7 @@ export function sheetEditor(host, file, save, toast, context) {
       items.push({ label:'从列表选择', icon:'list', section:4, run:chooseValue });
     items.push(
       { label:'编辑单元格批注', icon:'note', section:4, run:editNote },
-      { label:'设置下拉列表验证', icon:'list', section:4, run:editValidation },
+      { label:'设置下拉列表验证', icon:'validation', section:4, run:editValidation },
       { label:'清空单元格', icon:'erase', section:5, danger:true, run:()=>clear.click() },
     );
   });
@@ -563,9 +755,16 @@ export function sheetEditor(host, file, save, toast, context) {
     if (frozenColumns) table.classList.add('sheet-frozen-width');
     const heading = el('thead');
     const labels = el('tr');
-    labels.append(el('th', 'sheet-row-label'));
+    const corner = el('th','sheet-row-label sheet-select-label');
+    corner.title = '选择已用区域';
+    corner.addEventListener('click',() => { scroller.focus(); selectArea(cellRange(usedRange())); });
+    labels.append(corner);
     for (const c of displayedColumns) {
-      const label = el('th', '', colName(c));
+      const label = el('th', 'sheet-select-label', colName(c));
+      label.addEventListener('click',() => {
+        scroller.focus({preventScroll:true});
+        selectArea({top:0,bottom:sheet.rows-1,left:c,right:c});
+      });
       sticky(label, -1, c);
       labels.append(label);
     }
@@ -573,7 +772,11 @@ export function sheetEditor(host, file, save, toast, context) {
     const body = el('tbody');
     for (const r of displayedRows) {
       const line = el('tr');
-      const label = el('th', 'sheet-row-label', r + 1);
+      const label = el('th', 'sheet-row-label sheet-select-label', r + 1);
+      label.addEventListener('click',() => {
+        scroller.focus({preventScroll:true});
+        selectArea({top:r,bottom:r,left:0,right:sheet.columns-1});
+      });
       sticky(label, r, -1);
       line.append(label);
       for (const c of displayedColumns) {
@@ -599,6 +802,7 @@ export function sheetEditor(host, file, save, toast, context) {
         input.addEventListener('focus', () => {
           row = r;
           column = c;
+          endpoint = undefined;
           input.value = current().cells[key] ?? '';
           updateSelection();
         });
@@ -648,14 +852,20 @@ export function sheetEditor(host, file, save, toast, context) {
     quickFreezeRow.setAttribute('aria-pressed', String(frozenRows === 1));
     if (!shownRow(sheet, row)) row = displayedRows[0] ?? cellRange(sheet.filter?.range)?.top ?? 0;
     updateSelection();
+    highlight();
     charts.refresh();
   }
 
   address.addEventListener('keydown', event => {
     if (event.key !== 'Enter') return;
-    const match = /^([A-Z]+)(\d+)$/.exec(address.value.trim().toUpperCase());
-    if (match) navigate(Number(match[2]) - 1, colIndex(match[1]), true);
-    else updateSelection();
+    const area = cellRange(address.value, current().rows, current().columns);
+    if (!area) return updateSelection();
+    if (area.top === area.bottom && area.left === area.right) navigate(area.top,area.left,true);
+    else {
+      scroller.focus({preventScroll:true});
+      selectArea(area);
+      gridInputs.get(keyOf(row,column))?.scrollIntoView({block:'nearest',inline:'nearest'});
+    }
   });
   formula.addEventListener('change', () => {
     commitValue(row, column, formula.value);
@@ -672,6 +882,7 @@ export function sheetEditor(host, file, save, toast, context) {
   renderGrid();
   syncHistory();
   return {
+    destroy() { stopFinder(); lifecycle.abort(); },
     refreshCells(content) {
       const next = sheetsOf(content);
       const shape = items => items.map(({cells, ...rest}) => rest);
@@ -682,6 +893,7 @@ export function sheetEditor(host, file, save, toast, context) {
       const preserve = (active === formula || active === gridInputs.get(key)) && active.value !== raw;
       const draft = preserve ? active.value : null;
       sheets = next;
+      cache.clear();
       history = [structuredClone(content)];
       historyIndex = 0;
       syncHistory();
@@ -692,6 +904,9 @@ export function sheetEditor(host, file, save, toast, context) {
     },
     refresh(focus) {
       const previous = current().name;
+      cache.clear();
+      endpoint = undefined;
+      for (const modal of host.querySelectorAll('dialog[open]')) modal.close();
       sheets = sheetsOf(file.content);
       history = [structuredClone(file.content)];
       historyIndex = 0;

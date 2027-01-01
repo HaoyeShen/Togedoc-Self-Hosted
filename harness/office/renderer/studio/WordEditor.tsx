@@ -54,6 +54,7 @@ import {
   Code2,
   Info,
   Sigma,
+  Radical,
   Maximize2,
   Minimize2,
   Eye,
@@ -908,7 +909,7 @@ export default function WordEditor({
         label: "行内数学公式",
         desc: "嵌入正文的 LaTeX 公式",
         keywords: "math inline latex formula 行内公式 公式",
-        icon: Sigma,
+        icon: Radical,
         run: () =>
           executeSlash(() =>
             setMathModal({ mode: "inline", latex: "a^2 + b^2 = c^2", pos: null }),

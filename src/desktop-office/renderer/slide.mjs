@@ -1,3 +1,6 @@
+import { toolFinder } from './tool-finder.mjs';
+import { editorHistory } from './editor-history.mjs';
+import { slideCompose, slideMinis } from './slide-compose.mjs';
 import { contextActions } from './context-actions.mjs';
 import { uuidv4 } from 'lib0/random';
 import { embeddedImage, emptySlide, limits, slideLayouts, validColor } from '../model.mjs';
@@ -18,16 +21,25 @@ const STUDIO_THEMES = [
   ['#f5f3ff', '极光紫'],
 ];
 
-export function slideEditor(host, file, save, toast, context) {
+export function slideEditor(host, file, persist, toast, context) {
   let { slides } = file.content;
   let index = 0;
   let destroyed = false;
   const current = () => slides[index];
   const getDeck = () => file.content;
+  const history = editorHistory(host,file,persist,() => current()?.id,id => {
+    slides = file.content.slides;
+    index = Math.max(0,slides.findIndex(item => item.id === id));
+    renderSlide();
+    thumbnails[index]?.scrollIntoView({block:'nearest'});
+  }, () => !file.content.review?.locked);
+  const save = history.save;
+  let movingSlide;
   let thumbnails = [];
   const tools = el('div', 'office-editor-toolbar');
   const work = el('div', 'slide-editor');
   const rail = el('nav', 'slide-list');
+  const minis = slideMinis(rail);
   rail.setAttribute('aria-label', '幻灯片列表');
   const main = el('div', 'slide-scroll');
   const preview = el('div', 'slide-canvas');
@@ -47,9 +59,9 @@ export function slideEditor(host, file, save, toast, context) {
   main.append(preview, counterPill, noteLabel);
   work.append(rail, main);
   host.append(tools, work);
-  const layout = iconSelect('slide', '幻灯片版式', Object.entries(slideLayouts), 'cover');
-  const theme = iconSelect('palette', '背景预设', [['', '背景预设'], ...STUDIO_THEMES], '');
-  const color = iconColor('palette', '背景颜色', '#ffffff');
+  const layout = iconSelect('slide-layout', '幻灯片版式', Object.entries(slideLayouts), 'cover');
+  const theme = iconSelect('swatches', '背景预设', [['', '背景预设'], ...STUDIO_THEMES], '');
+  const color = iconColor('fill', '背景颜色', '#ffffff');
   const titleColor = iconColor('heading', '标题颜色', '#0f172a');
   const bodyColor = iconColor('text', '正文颜色', '#475569');
   let pendingImage;
@@ -59,7 +71,7 @@ export function slideEditor(host, file, save, toast, context) {
     save();
     if (pendingImage === current()) renderSlide();
   }, toast);
-  const add = iconAction('sheet-plus', '添加幻灯片', () => {
+  const add = iconAction('slide-plus', '添加幻灯片', () => {
     if (slides.length >= limits.slides) return;
     const slide = emptySlide();
     slide.color = getDeck().master?.background || '#ffffff';
@@ -71,14 +83,14 @@ export function slideEditor(host, file, save, toast, context) {
     save();
     renderSlide(true);
   });
-  const duplicate = iconAction('copy', '复制幻灯片', () => {
+  const duplicate = iconAction('slide-copy', '复制幻灯片', () => {
     if (slides.length >= limits.slides) return;
     slides.splice(index + 1, 0, { ...structuredClone(current()), id: uuidv4() });
     index++;
     save();
     renderSlide(true);
   });
-  const remove = iconAction('remove', '删除幻灯片', () => {
+  const remove = iconAction('slide-remove', '删除幻灯片', () => {
     if (slides.length < 2) return;
     editDialog(host, '删除当前幻灯片？', [], () => {
       if (slides.length < 2) return;
@@ -104,7 +116,7 @@ export function slideEditor(host, file, save, toast, context) {
     save();
     renderSlide();
   });
-  const imagePlacement = iconAction('layout', '图片位置与大小', () => {
+  const imagePlacement = iconAction('image-position', '图片位置与大小', () => {
     const slide = current();
     if (!slide.image) return;
     const fields = [
@@ -137,7 +149,7 @@ export function slideEditor(host, file, save, toast, context) {
     notesButton.setAttribute('aria-pressed', String(!noteLabel.hidden));
   });
   notesButton.setAttribute('aria-pressed', 'true');
-  const applyThemeAll = iconAction('copy', '将当前配色应用到全部页面', () => {
+  const applyThemeAll = iconAction('colors-all', '将当前配色应用到全部页面', () => {
     const src = current();
     for (const s of slides) {
       s.color = src.color;
@@ -153,12 +165,28 @@ export function slideEditor(host, file, save, toast, context) {
   show.onClose(recording.closeShow);
   const views = slideViews(work, preview, show);
   const editable = () => !getDeck().review?.locked;
-  const objects = slideObjectEditor(host, preview, current, save, toast, () => views.state, editable, getDeck, context);
+  function saveObjects(key) {
+    save(key);
+    const thumb = thumbnails[index]?.lastChild;
+    if (thumb) minis.draw(thumb,current(),getDeck(),index);
+    body.placeholder = current().objects?.length ? '' : '点击输入正文';
+  }
+  const objects = slideObjectEditor(host, preview, current, saveObjects, toast, () => views.state, editable, getDeck, context);
   function redraw() { save(); renderSlide(); }
+  const compose = slideCompose(host,getDeck,current,items => {
+    if (destroyed || !editable()) return;
+    if (slides.length + items.length > limits.slides) return '幻灯片数量超出剩余容量。';
+    slides.splice(index+1,0,...items);
+    index++;
+    views.showNormal();
+    save();
+    renderSlide(true);
+    thumbnails[index]?.scrollIntoView({block:'nearest'});
+  },toast);
   const design = slideDesign(host, getDeck, current, redraw);
   const review = slideReview(host, getDeck, current, position => { index = position; renderSlide(); }, redraw, toast, context);
   const transition = iconSelect('transition', '幻灯片切换效果', Object.entries(slideTransitions), 'none');
-  const transitionAll = iconAction('copy', '将切换效果应用到所有幻灯片', () => {
+  const transitionAll = iconAction('transition-all', '将切换效果应用到所有幻灯片', () => {
     const options = transitionOptions(current());
     for (const slide of slides) {
       slide.transition = transition.input.value;
@@ -174,7 +202,7 @@ export function slideEditor(host, file, save, toast, context) {
     current().hidden = !current().hidden;
     redraw();
   });
-  const section = iconAction('outline', '编辑所属节', () => {
+  const section = iconAction('chapters', '编辑所属节', () => {
     const value = field('input', '节名称', current().section ?? '');
     value.maxLength = 70;
     const forward = field('input', '同时应用到后续页');
@@ -189,23 +217,26 @@ export function slideEditor(host, file, save, toast, context) {
     });
   });
   toolPages(tools, [
-    ['开始与节', 'slide', toolGroup(add, duplicate, up, down, remove, section), toolGroup(notesButton, hideSlide)],
-    ['设计与母版', 'palette', ...design.groups, toolGroup(layout.control, theme.control, color.control, applyThemeAll),
+    ['开始与节', 'slide', history.controls, toolGroup(add, duplicate, up, down, remove, section), compose.group, toolGroup(notesButton, hideSlide)],
+    ['设计与母版', 'design', ...design.groups, toolGroup(layout.control, theme.control, color.control, applyThemeAll),
       toolGroup(titleColor.control, bodyColor.control)],
-    ['插入与对象', 'shape', toolGroup(iconAction('image', '插入图片', () => { pendingImage = current(); image.click(); }), imagePlacement, removeImage, image),
+    ['插入与对象', 'insert', toolGroup(iconAction('image-add', '插入图片', () => { pendingImage = current(); image.click(); }), imagePlacement, removeImage, image),
       objects.basic, objects.insert, objects.artwork],
-    ['动画', 'animation', objects.animation],
-    ['切换', 'transition', toolGroup(transition.control, iconAction('layout', '切换选项', () => slideTransitionDialog(host, current(), save, show)),
-      transitionAll, iconAction('play', '预览切换与动画', () => show.launch('current', 'preview')))],
-    ['放映', 'play', ...show.controls, toolGroup(agentTool('notes', 'Agent 生成讲稿', '请为每页幻灯片撰写可直接使用的演讲备注。', context),
-      ...(navigator.mediaDevices?.getDisplayMedia && window.MediaRecorder ? [iconAction('play', '屏幕录制', () => void recording.record()),
-      iconAction('play', '录制幻灯片放映', () => void recording.record(() => show.launch('start')))] : []))],
-    ['审阅', 'rule', ...review.groups],
-    ['视图与排列', 'outline', ...views.groups, objects.arrange, objects.formatting],
-    ['Agent 设计', 'palette', toolGroup(
-      agentTool('slide', 'Agent 生成封面', '请为这份演示设计一个有明确主题、标题和副标题的封面，并更新第一页。', context),
-      agentTool('palette', 'Agent 美化当前页', '请优化当前页的标题、正文层次与配色，并应用到当前幻灯片。', context))],
+    ['对齐与分布', 'arrange-tab', ...objects.alignment],
+    ['动画', 'effects', objects.animation],
+    ['切换', 'slide-change', toolGroup(transition.control, iconAction('transition-options', '切换选项', () => slideTransitionDialog(host, current(), save, show)),
+      transitionAll, iconAction('preview', '预览切换与动画', () => show.launch('current', 'preview')))],
+    ['放映', 'play', ...show.controls, toolGroup(agentTool('auto-notes', 'Agent 生成讲稿', '请为每页幻灯片撰写可直接使用的演讲备注。', context),
+      ...(navigator.mediaDevices?.getDisplayMedia && window.MediaRecorder ? [iconAction('screen-record', '屏幕录制', () => void recording.record()),
+      iconAction('record-show', '录制幻灯片放映', () => void recording.record(() => show.launch('start')))] : []))],
+    ['审阅', 'review', ...review.groups],
+    ['视图与排列', 'eye', ...views.groups, objects.arrange, objects.formatting],
+    ['Agent 设计', 'sparkles', toolGroup(
+      agentTool('auto-cover', 'Agent 生成封面', '请为这份演示设计一个有明确主题、标题和副标题的封面，并更新第一页。', context),
+      agentTool('polish', 'Agent 美化当前页', '请优化当前页的标题、正文层次与配色，并应用到当前幻灯片。', context))],
   ]);
+  const stopFinder = toolFinder(host, tools);
+
   function blockEditing(event) {
     if (!getDeck().review?.locked) return;
     const page = event.target.closest('.office-tool-page');
@@ -219,6 +250,7 @@ export function slideEditor(host, file, save, toast, context) {
   for (const event of ['click', 'input', 'change']) tools.addEventListener(event, blockEditing, true);
 
   function renderList() {
+    minis.clear();
     const children = [];
     thumbnails = slides.map((slide, position) => {
       if (slide.section && slide.section !== slides[position - 1]?.section) children.push(el('div', 'slide-section', slide.section));
@@ -228,6 +260,32 @@ export function slideEditor(host, file, save, toast, context) {
         renderSlide();
       }, 'slide-thumb');
       item.dataset.slideId = slide.id;
+      item.draggable = editable();
+      item.addEventListener('dragstart',event => {
+        if (!editable() || !event.dataTransfer) return event.preventDefault();
+        movingSlide = slide;
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('application/x-togedoc-slide',slide.id);
+      });
+      const clearTarget = () => { for (const t of thumbnails) t.classList.remove('slide-drop-target'); };
+      item.addEventListener('dragover',event => {
+        if (!movingSlide || !editable() || movingSlide === slide) return;
+        event.preventDefault();
+        clearTarget();
+        item.classList.add('slide-drop-target');
+      });
+      item.addEventListener('dragleave',() => item.classList.remove('slide-drop-target'));
+      item.addEventListener('dragend',() => { movingSlide = undefined; clearTarget(); });
+      item.addEventListener('drop',event => {
+        const from = slides.indexOf(movingSlide);
+        if (!editable() || from < 0 || from === position) return;
+        event.preventDefault();
+        slides.splice(from,1);
+        slides.splice(position,0,movingSlide);
+        index = position;
+        movingSlide = undefined;
+        redraw();
+      });
       contextActions(item, () => {
         const locked = getDeck().review?.locked;
         const pick = fn => () => {
@@ -248,8 +306,8 @@ export function slideEditor(host, file, save, toast, context) {
       item.classList.toggle('slide-thumb-hidden', Boolean(slide.hidden));
       item.setAttribute('aria-label', '第 ' + (position + 1) + ' 页' + (slide.title ? ' ' + slide.title : ''));
       item.setAttribute('aria-pressed', String(index === position));
-      const thumb = el('span', 'slide-mini', slide.title || '未命名页');
-      thumb.style.backgroundColor = slideColor(slide, getDeck());
+      const thumb = el('span', 'slide-mini');
+      minis.attach(thumb,slide,getDeck(),position,index === position);
       item.append(el('span', 'slide-number', position + 1), thumb);
       children.push(item);
       return item;
@@ -263,6 +321,7 @@ export function slideEditor(host, file, save, toast, context) {
     body.value = slide.subtitle;
     notes.value = slide.notes ?? '';
     preview.dataset.layout = slide.layout;
+    body.placeholder = slide.objects?.length ? '' : '点击输入正文';
     preview.classList.toggle('has-picture', Boolean(slide.image));
     const deck = getDeck();
     for (const input of [title, body, notes]) input.readOnly = !!deck.review?.locked;
@@ -293,6 +352,7 @@ export function slideEditor(host, file, save, toast, context) {
     up.disabled = index === 0;
     down.disabled = index >= slides.length - 1;
     objects.refresh();
+    compose.refresh();
     design.refresh();
     review.refresh();
     renderList();
@@ -301,13 +361,17 @@ export function slideEditor(host, file, save, toast, context) {
 
   title.addEventListener('input', () => {
     current().title = title.value;
-    save();
+    save('title:' + current().id);
     const active = thumbnails[index];
-    active.lastChild.textContent = title.value || '未命名页';
+    active.querySelector('.slide-mini-title').textContent = title.value || '未命名页';
     active.setAttribute('aria-label', '第 ' + (index + 1) + ' 页' + (title.value ? ' ' + title.value : ''));
   });
-  body.addEventListener('input', () => { current().subtitle = body.value; save(); });
-  notes.addEventListener('input', () => { current().notes = notes.value; save(); });
+  body.addEventListener('input', () => {
+    current().subtitle = body.value;
+    thumbnails[index].querySelector('.slide-mini-body').textContent = body.value;
+    save('body:' + current().id);
+  });
+  notes.addEventListener('input', () => { current().notes = notes.value; save('notes:' + current().id); });
   layout.input.addEventListener('change', () => { current().layout = layout.input.value; save(); renderSlide(); });
   color.input.addEventListener('input', () => {
     current().color = color.input.value;
@@ -336,17 +400,20 @@ export function slideEditor(host, file, save, toast, context) {
     picker.input.addEventListener('input', () => {
       current()[key] = picker.input.value;
       input.style.color = picker.input.value;
+      thumbnails[index].querySelector(input === title ? '.slide-mini-title' : '.slide-mini-body').style.color = picker.input.value;
       save();
     });
   }
   renderSlide();
   return {
-    destroy() { destroyed = true; recording.destroy(); show.close(); },
+    destroy() { minis.clear(); stopFinder(); destroyed = true; history.destroy(); recording.destroy(); show.close(); },
     refresh(focus) {
       const previous = current()?.id;
       slides = file.content.slides;
       const target = slides.findIndex(slide => slide.id === (focus?.slide ?? previous));
       index = target < 0 ? Math.min(index, slides.length - 1) : target;
+      for (const modal of host.querySelectorAll('.office-edit-dialog[open]')) modal.close();
+      history.reset();
       renderSlide();
       thumbnails[index]?.scrollIntoView({ block: 'nearest' });
     },

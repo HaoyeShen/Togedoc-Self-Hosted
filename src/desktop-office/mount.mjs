@@ -39,7 +39,12 @@ export async function mountOffice(host, doc, type, getName, notify, draftPrompt)
       writing = false;
     }
   }
-  const editor = createEditor(host, file, commit, notify, { fileName: getName, draftPrompt }, doc);
+  async function exportOffice(copy) {
+    const [{encodeFile}, {downloadFile}] = await Promise.all([import('../export/encode.ts'),import('./renderer/ui.mjs')]);
+    const {bytes,mime,ext} = await encodeFile(copy);
+    if (!disposed) downloadFile(bytes,mime,copy.name.replace(/[\\/:*?"<>|]/g,'_')+'.'+ext);
+  }
+  const editor = createEditor(host, file, commit, notify, { fileName: getName, draftPrompt, exportOffice }, doc);
   let scheduled = false;
   const lifecycle = new AbortController();
   let waitingForBlur = false;

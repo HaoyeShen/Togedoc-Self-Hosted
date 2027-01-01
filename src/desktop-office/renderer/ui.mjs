@@ -64,17 +64,17 @@ export function iconAction(name, label, click, className = '') {
   return button;
 }
 
-function iconField(name, label, input, className = '') {
+function iconField(indicator, label, input, className = '') {
   const control = el('label', 'office-icon-control' + (className ? ' ' + className : ''));
   control.title = label;
-  control.append(glyph(name), input);
+  control.append(indicator, input);
   return control;
 }
 
 export function iconSelect(name, label, options, value) {
   const input = field('select', label);
   selectOptions(input, options, value);
-  const control = iconField(name, label, input, 'office-icon-dropdown');
+  const control = iconField(glyph(name), label, input, 'office-icon-dropdown');
   return { control, input };
 }
 
@@ -82,7 +82,7 @@ export function iconColor(name, label, initial) {
   const input = field('input', label);
   input.type = 'color';
   input.value = initial;
-  const control = iconField(name, label, input, 'office-icon-color');
+  const control = iconField(glyph(name), label, input, 'office-icon-color');
   const sync = value => {
     if (value) input.value = value;
     control.style.setProperty('--tool-swatch', input.value);
@@ -108,11 +108,16 @@ export function toolPages(toolbar, pages, ...fixed) {
     panel.append(...groups);
     return panel;
   });
-  const picker = iconSelect(pages[0][1], '编辑工具栏分页', pages.map(([label], i) => [String(i), label]), '0');
+  // Show position, leaving the category symbol on its tab.
+  const position = el('span', 'office-tool-position');
+  position.setAttribute('aria-hidden', 'true');
+  const picker = field('select', '编辑工具栏分页');
+  selectOptions(picker, pages.map(([label], i) => [String(i), label]), '0');
+  const pickerLabel = iconField(position, '编辑工具栏分页', picker, 'office-icon-dropdown');
   const previous = iconAction('chevron-left', '上一组工具', () => show(index - 1, previous));
   const next = iconAction('chevron-right', '下一组工具', () => show(index + 1, next));
   const navigation = el('div', 'office-tool-pager');
-  navigation.append(previous, picker.control, next);
+  navigation.append(previous, pickerLabel, next);
   const viewport = el('div', 'office-tool-viewport');
   viewport.append(...panels);
   if (fixed.length) {
@@ -145,14 +150,13 @@ export function toolPages(toolbar, pages, ...fixed) {
     if (section.offsetLeft < sections.scrollLeft || section.offsetLeft + section.offsetWidth > sections.scrollLeft + sections.clientWidth)
       sections.scrollLeft = Math.max(0, section.offsetLeft - 8);
     viewport.scrollLeft = 0;
-    picker.input.value = String(page);
-    picker.control.firstChild.replaceWith(glyph(pages[page][1]));
-    picker.control.title = pages[page][0] + '（' + (page + 1) + '/' + pages.length + '）';
+    picker.value = String(page);
+    position.textContent = (page + 1) + '/' + pages.length;
     previous.disabled = page === 0;
     next.disabled = page === pages.length - 1;
-    if (origin?.disabled) picker.input.focus();
+    if (origin?.disabled) picker.focus();
   }
-  picker.input.addEventListener('change', () => show(Number(picker.input.value)));
+  picker.addEventListener('change', () => show(Number(picker.value)));
   show(0);
 }
 

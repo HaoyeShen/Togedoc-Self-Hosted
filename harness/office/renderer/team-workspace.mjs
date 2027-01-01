@@ -128,7 +128,7 @@ function viewer(body, file) {
   };
 }
 
-export function teamWorkspace({ root, editors, saveLocal, loadEditor, localFiles, openLocal, icon, toast, back, localCopy, onTeamDocument, draftPrompt, openGenerate }) {
+export function teamWorkspace({ root, editors, saveLocal, exportOffice, loadEditor, localFiles, openLocal, icon, toast, back, localCopy, onTeamDocument, draftPrompt, openGenerate }) {
   let token = localStorage.getItem(sessionKey) || sessionStorage.getItem(sessionKey),
     profile,
     team,
@@ -1277,7 +1277,7 @@ export function teamWorkspace({ root, editors, saveLocal, loadEditor, localFiles
     try {
       native = connection.writable || file.type === 'board'
         ? editors[file.type](area, file, changed, toast, {
-          draftPrompt, saveLocal, editable: connection.writable, awareness: connection.awareness,
+          draftPrompt, saveLocal, exportOffice, editable: connection.writable, awareness: connection.awareness,
         }, connection.doc)
         : viewer(area, file);
     } catch (e) {

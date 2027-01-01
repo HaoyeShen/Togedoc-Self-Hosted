@@ -1,3 +1,5 @@
+import { contextActions } from './context-actions.mjs';
+import { selectionControls, translateObjects, extent } from './slide-arrange.mjs';
 import { uuidv4 } from 'lib0/random';
 import { embeddedImage, officeLink, validColor } from '../model.mjs';
 import { attachmentName, maxAttachmentBytes, clamp, diagramPositions, slideAnimations, slideDiagramKinds, slideDirections, slideFonts, slideMediaType, slideObject, slideObjectNames, slideShapes, smartArtGeometry, smartArtLayouts, smartArtOutline, smartArtText } from '../slide-model.mjs';
@@ -172,7 +174,10 @@ function positionObject(node, object) {
 export function slideObjectEditor(host, preview, current, save, toast, getView, canEdit, getDeck, context) {
   const layer = el('div', 'slide-object-layer');
   preview.append(layer);
-  let selected;
+  let selected, selectionSlide;
+  let selection = new Set();
+  const getSelection = () => [...selection].map(id => objects().find(item => item.id === id)).filter(Boolean);
+  const grouping = selectionControls(getSelection, () => objects(), setSelection, () => { save(); refresh(); }, toast);
   const objects = () => current().objects ?? [];
   const active = () => objects().find(item => item.id === selected);
   function newObject(type) {
@@ -190,12 +195,12 @@ export function slideObjectEditor(host, preview, current, save, toast, getView, 
     if (shape.input.value) insert(shape.input.value);
     shape.input.value = '';
   });
-  const addText = iconAction('text', '插入文本框', () => insert('text'));
-  const addArt = iconAction('text-size', '插入艺术字', () => edit(newObject('wordart'), true));
+  const addText = iconAction('text-box', '插入文本框', () => insert('text'));
+  const addArt = iconAction('word-art', '插入艺术字', () => edit(newObject('wordart'), true));
   const addTable = iconAction('table', '插入表格', () => edit(newObject('table'), true));
   const addChart = iconAction('chart', '插入图表', () => edit(newObject('chart'), true));
   const addDiagram = iconAction('layout', '插入流程图或思维导图', () => edit(newObject('diagram'), true));
-  const addSmartArt = iconAction('layers', '插入 SmartArt', () => edit(newObject('smartart'), true));
+  const addSmartArt = iconAction('smart-art', '插入 SmartArt', () => edit(newObject('smartart'), true));
   const addFormula = iconAction('sigma', '插入可编辑公式', () => edit(newObject('formula'), true));
   const attachInput = el('input');
   attachInput.type = 'file';
@@ -213,7 +218,7 @@ export function slideObjectEditor(host, preview, current, save, toast, getView, 
     };
     reader.readAsDataURL(picked);
   });
-  const attachment = iconAction('page', '插入文件附件或 OLE 包对象', () => attachInput.click());
+  const attachment = iconAction('attachment', '插入文件附件或 OLE 包对象', () => attachInput.click());
   const saveAttachment = iconAction('download', '另存所选附件', async () => {
     const object = active();
     if (object?.type !== 'attachment') return;
@@ -223,7 +228,7 @@ export function slideObjectEditor(host, preview, current, save, toast, getView, 
       else downloadFile(data, 'application/octet-stream', attachmentName(object.name));
     } catch { toast('无法读取该附件。'); }
   });
-  const symbols = iconSelect('sigma', '插入符号', [['', '选择符号'], ...['©', '®', '™', '±', '×', '÷', '≈', '≠', '≤', '≥', '∞', '∑', '√', 'π', 'Ω', '→', '✓'].map(item => [item, item])], '');
+  const symbols = iconSelect('symbol', '插入符号', [['', '选择符号'], ...['©', '®', '™', '±', '×', '÷', '≈', '≠', '≤', '≥', '∞', '∑', '√', 'π', 'Ω', '→', '✓'].map(item => [item, item])], '');
   symbols.input.addEventListener('change', () => {
     if (symbols.input.value) add({ ...newObject('text'), text: symbols.input.value, width: 12, height: 12 });
     symbols.input.value = '';
@@ -233,15 +238,15 @@ export function slideObjectEditor(host, preview, current, save, toast, getView, 
     if (target !== current()) return;
     add({ ...newObject('picture'), name, data });
   }, toast);
-  const addPicture = iconAction('image', '插入可拖动图片', () => { target = current(); imageInput.click(); });
-  const addCapture = iconAction('image', '截屏并插入', () => {
+  const addPicture = iconAction('image-drag', '插入可拖动图片', () => { target = current(); imageInput.click(); });
+  const addCapture = iconAction('capture', '截屏并插入', () => {
     const slide = current();
     void captureImage(data => {
       if (host.isConnected && slide === current()) add({ ...newObject('picture'), data, name: '截屏' });
     }, toast);
   });
   addCapture.hidden = !navigator.mediaDevices?.getDisplayMedia;
-  const ink = iconAction('text', '幻灯片画笔', () => drawInk(host, data => add({ ...slideObject('picture'), data, name: '笔迹', x: 10, y: 10, width: 80, height: 80 })));
+  const ink = iconAction('pen', '幻灯片画笔', () => drawInk(host, data => add({ ...slideObject('picture'), data, name: '笔迹', x: 10, y: 10, width: 80, height: 80 })));
   const mediaInput = el('input');
   mediaInput.type = 'file';
   mediaInput.accept = Object.keys(slideMediaType).join(',');
@@ -258,17 +263,28 @@ export function slideObjectEditor(host, preview, current, save, toast, getView, 
     };
     reader.readAsDataURL(file);
   });
-  const addMedia = iconAction('play', '插入本地音频或视频', () => { target = current(); mediaInput.click(); });
-  const properties = iconAction('layout', '编辑对象属性', edit);
+  const addMedia = iconAction('media', '插入本地音频或视频', () => { target = current(); mediaInput.click(); });
+  const properties = iconAction('settings', '编辑对象属性', edit);
   const motion = iconAction('animation', '编辑对象动画', editMotion);
-  const motionRemove = iconAction('erase', '删除所选对象动画', () => {
-    if (!active()?.animation) return;
-    delete active().animation;
+  const sequence = iconAction('motion-stagger', '所选对象依次淡入', () => {
+    const group = getSelection();
+    if (!canEdit() || !group.length) return;
+    const remaining = objects().filter(item => !selection.has(item.id) && item.animation);
+    remaining.sort((a,b) => (a.animation.order ?? objects().indexOf(a)) - (b.animation.order ?? objects().indexOf(b)));
+    remaining.forEach((item,i) => { item.animation.order = i; });
+    group.forEach((item,i) => { item.animation = { effect:'fade', start:i ? 'after' : 'with', delay:0,
+      duration:350, direction:'left', order:remaining.length+i }; });
+    save();
+    refresh();
+  });
+  const motionRemove = iconAction('animation-off', '删除所选对象动画', () => {
+    if (!getSelection().some(item => item.animation)) return;
+    for (const item of getSelection()) delete item.animation;
     save();
     refresh();
   });
   let copiedMotion;
-  const brush = iconAction('animation', '动画刷', () => {
+  const brush = iconAction('animation-brush', '动画刷', () => {
     if (!active()) return;
     if (!copiedMotion) {
       if (!active().animation) return toast('先选择已有动画的对象。');
@@ -276,34 +292,36 @@ export function slideObjectEditor(host, preview, current, save, toast, getView, 
       brush.setAttribute('aria-pressed', 'true');
       toast('选择目标对象后再次点击动画刷。');
     } else {
-      active().animation = copiedMotion;
+      for (const item of getSelection()) item.animation = structuredClone(copiedMotion);
       copiedMotion = null;
       brush.setAttribute('aria-pressed', 'false');
       save();
       refresh();
     }
   });
-  const copy = iconAction('copy', '复制对象', () => {
-    const object = active();
-    if (!object || objects().length >= 50) return;
-    add({ ...structuredClone(object), id: uuidv4(), x: Math.min(100 - object.width, object.x + 3), y: Math.min(100 - object.height, object.y + 3) });
-  });
-  const front = iconAction('layers', '将对象置于顶层', () => stack(true));
-  const back = iconAction('down', '将对象置于底层', () => stack(false));
+  function duplicate(items) {
+    if (!items?.length || !canEdit()) return;
+    if (objects().length + items.length > 50) return toast('每页最多支持 50 个独立对象。');
+    const positions = translateObjects(items,3,3);
+    const group = items.map((item,i) => ({ ...structuredClone(item), id:uuidv4(), ...positions[i] }));
+    (current().objects ??= []).push(...group);
+    selection = new Set(group.map(item => item.id));
+    save();
+    refresh();
+  }
+  const copy = iconAction('copy', '复制对象', () => duplicate(objects().filter(item => selection.has(item.id))));
+  const front = iconAction('bring-front', '将对象置于顶层', () => stack(true));
+  const back = iconAction('send-back', '将对象置于底层', () => stack(false));
   let clipboard, styles;
-  const paste = iconAction('copy', '粘贴剪切的对象', () => {
-    if (!clipboard) return;
-    const moved = { ...structuredClone(clipboard), id: uuidv4(), x: Math.min(100 - clipboard.width, clipboard.x + 3),
-      y: Math.min(100 - clipboard.height, clipboard.y + 3) };
-    add(moved);
-  });
+  const paste = iconAction('paste', '粘贴剪切的对象', () => duplicate(clipboard));
   const styleKeys = ['size','color','font','align','bold','italic','underline','strike','shadow','fill','line',
     'listStyle','valign','textDirection','script','fit','lineSpacing','charSpacing','indent'];
-  const styleBrush = iconAction('palette', '对象格式刷', () => {
+  const styleBrush = iconAction('format-painter', '对象格式刷', () => {
     const target = active();
     if (!target) return;
     if (styles) {
-      for (const key of styleKeys) if (Object.hasOwn(styles, key)) target[key] = styles[key];
+      for (const item of getSelection()) for (const key of styleKeys)
+        if (Object.hasOwn(styles, key)) item[key] = styles[key];
       styles = null;
       styleBrush.setAttribute('aria-pressed','false');
       save();
@@ -315,25 +333,29 @@ export function slideObjectEditor(host, preview, current, save, toast, getView, 
     }
   });
   const remove = iconAction('remove', '删除对象', () => {
-    const index = objects().findIndex(item => item.id === selected);
-    if (index < 0) return;
-    objects().splice(index, 1);
+    if (!canEdit() || !selection.size) return;
+    current().objects = objects().filter(item => !selection.has(item.id));
+    selection.clear();
     selected = null;
     save();
     refresh();
   });
-  const cut = iconAction('erase', '剪切对象', () => {
+  const cut = iconAction('cut', '剪切对象', () => {
     if (!active()) return;
-    clipboard = structuredClone(active());
+    clipboard = structuredClone(objects().filter(item => selection.has(item.id)));
     remove.click();
   });
-  const center = iconAction('align', '按画布居中排列对象', () => {
+  const center = iconAction('align-center', '按画布居中排列对象', () => {
     const object = active();
     if (!object) return;
     const choice = selectField('居中排列', [['both', '水平和垂直'], ['x', '水平'], ['y', '垂直']], 'both');
     editDialog(host, '按画布居中排列对象', [['方向', choice]], () => {
-      if (choice.value !== 'y') object.x = (100 - object.width) / 2;
-      if (choice.value !== 'x') object.y = (100 - object.height) / 2;
+      const group = getSelection();
+      if (!group.length || !canEdit()) return;
+      const box = extent(group);
+      const positions = translateObjects(group, choice.value === 'y' ? 0 : (100-box.width)/2-box.x,
+        choice.value === 'x' ? 0 : (100-box.height)/2-box.y);
+      group.forEach((item,i) => Object.assign(item,positions[i]));
       save();
       refresh();
     });
@@ -348,7 +370,7 @@ export function slideObjectEditor(host, preview, current, save, toast, getView, 
   function add(object) {
     if (objects().length >= 50) return toast('每页最多支持 50 个独立对象。');
     (current().objects ??= []).push(object);
-    selected = object.id;
+    selection = new Set([object.id]);
     save();
     refresh();
   }
@@ -496,11 +518,10 @@ export function slideObjectEditor(host, preview, current, save, toast, getView, 
 
   function stack(onTop) {
     const list = objects();
-    const index = list.findIndex(item => item.id === selected);
-    if (index < 0) return;
-    const [item] = list.splice(index, 1);
-    if (onTop) list.push(item);
-    else list.unshift(item);
+    const picked = list.filter(item => selection.has(item.id));
+    const remaining = list.filter(item => !selection.has(item.id));
+    if (!picked.length || !remaining.length) return;
+    current().objects = onTop ? [...remaining,...picked] : [...picked,...remaining];
     save();
     refresh();
   }
@@ -556,71 +577,196 @@ export function slideObjectEditor(host, preview, current, save, toast, getView, 
     dialog.showModal();
   }
 
+  const grip = iconAction('resize-object', '拖动调整对象大小', () => {}, 'slide-resize-grip');
+  preview.append(grip);
+  function positionGrip() {
+    const object = active();
+    grip.hidden = !canEdit() || !object || selection.size !== 1 || !!object.rotation;
+    if (!grip.hidden) {
+      grip.style.left = (object.x + object.width) + '%';
+      grip.style.top = (object.y + object.height) + '%';
+    }
+  }
+  function resize(object, width, height, ratio) {
+    if (ratio) {
+      width = clamp(width,Math.max(3,3*ratio),Math.min(100-object.x,(100-object.y)*ratio));
+      height = width / ratio;
+    }
+    object.width = clamp(width,3,100-object.x);
+    object.height = clamp(height,3,100-object.y);
+    const target = [...layer.children].find(node => node.dataset.id === object.id);
+    if (target) positionObject(target,object);
+    positionGrip();
+  }
+  let sizing;
+  grip.addEventListener('pointerdown',event => {
+    if (!canEdit() || !active() || event.button !== 0) return;
+    const object = active(), bounds = layer.getBoundingClientRect();
+    sizing = { object, bounds, id:event.pointerId, x:event.clientX, y:event.clientY, w:object.width,h:object.height };
+    grip.setPointerCapture(event.pointerId);
+  });
+  grip.addEventListener('pointermove',event => {
+    if (!sizing || !canEdit() || event.pointerId !== sizing.id || active() !== sizing.object) return;
+    const {object,bounds,x,y,w,h} = sizing;
+    if (!bounds.width || !bounds.height) return;
+    resize(object, w + 100*(event.clientX-x)/bounds.width, h + 100*(event.clientY-y)/bounds.height,
+      event.shiftKey ? w/h : undefined);
+  });
+  const finishResize = () => {
+    if (sizing && canEdit() && sizing.object === active() && (sizing.w !== active().width || sizing.h !== active().height)) save();
+    sizing = undefined;
+  };
+  grip.addEventListener('pointerup',finishResize);
+  grip.addEventListener('lostpointercapture',finishResize);
+  grip.addEventListener('keydown',event => {
+    if (!canEdit() || !active() || !['ArrowLeft','ArrowRight','ArrowDown','ArrowUp'].includes(event.key)) return;
+    event.preventDefault();
+    const object = active();
+    const step = event.shiftKey ? 5 : 1;
+    resize(object,object.width+step*((event.key === 'ArrowRight')-(event.key === 'ArrowLeft')),
+      object.height+step*((event.key === 'ArrowDown')-(event.key === 'ArrowUp')));
+    save('resize:' + object.id);
+  });
+
   function select(id) {
-    selected = id;
-    for (const node of layer.children) node.setAttribute('aria-pressed', String(node.dataset.id === id));
-    const index = objects().findIndex(item => item.id === id);
-    properties.disabled = remove.disabled = motion.disabled = cut.disabled = center.disabled = styleBrush.disabled = index < 0;
-    paste.disabled = !clipboard || objects().length >= 50;
-    saveAttachment.disabled = active()?.type !== 'attachment';
-    motionRemove.disabled = !active()?.animation;
+    setSelection(id ? [id] : []);
+  }
+
+  function setSelection(ids) {
+    const available = new Set(objects().map(item => item.id));
+    selection = new Set(ids.filter(id => available.has(id)));
+    selected = [...selection].at(-1);
+    for (const node of layer.children) node.setAttribute('aria-pressed',String(selection.has(node.dataset.id)));
+    const n = selection.size;
+    properties.disabled = motion.disabled = n !== 1;
+    remove.disabled = cut.disabled = center.disabled = !n;
+    styleBrush.disabled = !n || n > 1 && !styles;
+    paste.disabled = !clipboard || objects().length + clipboard.length > 50;
+    saveAttachment.disabled = n !== 1 || active()?.type !== 'attachment';
+    motionRemove.disabled = !getSelection().some(item => item.animation);
     motion.setAttribute('aria-pressed', String(Boolean(active()?.animation)));
-    copy.disabled = index < 0 || objects().length >= 50;
-    front.disabled = index < 0 || index === objects().length - 1;
-    back.disabled = index < 1;
+    copy.disabled = !n || objects().length + n > 50;
+    front.disabled = !n || objects().slice(-n).every(item => selection.has(item.id));
+    back.disabled = !n || objects().slice(0,n).every(item => selection.has(item.id));
+    grouping.sync();
+    sequence.disabled = !n;
+    positionGrip();
+  }
+
+  function toggle(id) {
+    if (!selection.delete(id)) selection.add(id);
+    setSelection([...selection]);
+  }
+  function originals() {
+    return getSelection().map(({x,y,id,width,height}) => ({x,y,id,width,height}));
+  }
+  function moveGroup(origins,dx,dy) {
+    const positions = translateObjects(origins,dx,dy);
+    const elements = new Map([...layer.children].map(node => [node.dataset.id,node]));
+    origins.forEach((item,i) => {
+      const object = objects().find(obj => obj.id === item.id);
+      const button = elements.get(item.id);
+      if (object && button) {
+        Object.assign(object,positions[i]);
+        positionObject(button,object);
+      }
+    });
+    positionGrip();
   }
 
   function refresh() {
+    if (selectionSlide !== current().id) {
+      selection.clear();
+      selectionSlide = current().id;
+    }
     renderSlideObjects(layer, current(), (object, label) => {
-      const node = action('', () => select(object.id), 'slide-object slide-object-editable');
+      const node = action('', event => {
+        if (event.detail === 0) {
+          if (grouping.toggle(event)) toggle(object.id);
+          else select(object.id);
+        }
+      }, 'slide-object slide-object-editable');
       node.setAttribute('aria-label', label);
       node.title = label;
       node.dataset.id = object.id;
-      node.addEventListener('dblclick', () => { if (canEdit()) edit(); });
+      node.addEventListener('dblclick', () => { if (canEdit()) { select(object.id); edit(); } });
+      contextActions(node, () => {
+        if (!selection.has(object.id)) select(object.id);
+        const run = fn => canEdit() ? () => {
+          if (node.isConnected && canEdit()) fn();
+        } : null;
+        return {
+          editObject: run(() => { select(object.id); edit(); }),
+          selectObjects: () => setSelection(objects().map(item => item.id)),
+          copyObject: copy.disabled ? null : run(() => copy.click()),
+          removeObject: run(() => remove.click()),
+        };
+      });
       let drag;
       node.addEventListener('pointerdown', event => {
         if (event.button !== 0 || !canEdit()) return;
-        select(object.id);
+        const modify = grouping.toggle(event);
+        const collapse = !modify && selection.has(object.id) && selection.size > 1;
+        if (modify) toggle(object.id);
+        else if (!collapse) select(object.id);
+        if (!selection.has(object.id)) return;
         const rect = layer.getBoundingClientRect();
-        drag = { x: event.clientX, y: event.clientY, startX: object.x, startY: object.y, width: rect.width, height: rect.height };
+        drag = { id:event.pointerId, x:event.clientX, y:event.clientY, origins:originals(), collapse,
+          width:rect.width, height:rect.height };
         node.setPointerCapture(event.pointerId);
       });
       node.addEventListener('pointermove', event => {
-        if (!drag || !drag.width || !drag.height) return;
+        if (!drag || event.pointerId !== drag.id || !drag.width || !drag.height || !canEdit()) return;
         const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
         if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
         drag.moved = true;
         const precision = getView()?.snap ? 2 : .1;
-        object.x = clamp(Math.round((drag.startX + dx / drag.width * 100) / precision) * precision, 0, 100 - object.width);
-        object.y = clamp(Math.round((drag.startY + dy / drag.height * 100) / precision) * precision, 0, 100 - object.height);
-        positionObject(node, object);
+        const anchor = drag.origins.find(item => item.id === object.id);
+        const snap = (v,delta,extent) => Math.round((v + delta / extent * 100) / precision) * precision - v;
+        moveGroup(drag.origins,snap(anchor.x,dx,drag.width),snap(anchor.y,dy,drag.height));
       });
-      node.addEventListener('lostpointercapture', () => {
-        if (drag?.moved) save();
+      const complete = () => {
+        if (drag && node.isConnected && canEdit()) {
+          if (drag.moved) save();
+          else if (drag.collapse) select(object.id);
+        }
         drag = null;
-      });
-      node.addEventListener('keydown', event => {
-        if (!canEdit() || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+      };
+      node.addEventListener('pointerup',complete);
+      node.addEventListener('lostpointercapture',complete);
+      node.addEventListener('keydown',event => {
+        if (!canEdit() || event.isComposing || event.altKey) return;
+        if (event.ctrlKey || event.metaKey) {
+          const key = event.key.toLowerCase();
+          if (!['a','d','x','v'].includes(key)) return;
+          event.preventDefault();
+          if (key === 'a') setSelection(objects().map(item => item.id));
+          else ({ d:copy, x:cut, v:paste })[key].click();
+          return;
+        }
+        if (event.key === 'Escape') { event.preventDefault(); select(null); return; }
+        if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); remove.click(); return; }
+        if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)) return;
         event.preventDefault();
+        if (!selection.has(object.id)) select(object.id);
         const amount = event.shiftKey ? 5 : 1;
-        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-          object.x = clamp(object.x + (event.key === 'ArrowLeft' ? -amount : amount), 0, 100 - object.width);
-        } else object.y = clamp(object.y + (event.key === 'ArrowUp' ? -amount : amount), 0, 100 - object.height);
-        positionObject(node, object);
-        save();
+        const dx = event.key === 'ArrowLeft' ? -amount : event.key === 'ArrowRight' ? amount : 0;
+        const dy = event.key === 'ArrowUp' ? -amount : event.key === 'ArrowDown' ? amount : 0;
+        moveGroup(originals(),dx,dy);
+        save('move:' + [...selection].join(','));
       });
       return node;
     });
-    select(active()?.id);
+    setSelection([...selection]);
   }
 
-  return { refresh,
+  return { refresh, alignment:grouping.groups,
     basic: toolGroup(shape.control, addText, addArt, symbols.control),
     insert: toolGroup(addTable, addChart, addSmartArt, addDiagram, addPicture, imageInput, addMedia, mediaInput),
     artwork: toolGroup(addCapture, ink, addFormula, attachment, attachInput, saveAttachment),
     arrange: toolGroup(properties, copy, front, back, remove, iconAction('layers', '选择窗格', () => pane())),
     formatting: toolGroup(cut, paste, styleBrush, center),
-    animation: toolGroup(motion, brush, motionRemove, iconAction('outline', '动画窗格', () => pane(true))),
+    animation: toolGroup(motion, sequence, brush, motionRemove, iconAction('animation-panel', '动画窗格', () => pane(true))),
   };
 }
 

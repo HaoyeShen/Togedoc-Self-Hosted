@@ -1,0 +1,160 @@
+{
+  "app": "Togedoc",
+  "version": 1,
+  "name": "读书周执行计划",
+  "content": {
+    "nodes": [
+      {
+        "id": "dc798602-4488-4a5f-9f40-e1c27c241d23",
+        "parent": null,
+        "label": "书店读书周",
+        "x": 36,
+        "y": 46,
+        "color": "#2563eb"
+      },
+      {
+        "id": "34266a3f-60dd-43d1-84d9-2c4acfca8662",
+        "parent": "dc798602-4488-4a5f-9f40-e1c27c241d23",
+        "label": "策划",
+        "x": 202,
+        "y": 46,
+        "color": "#2563eb"
+      },
+      {
+        "id": "2866bb14-fd8e-4d9b-9b36-a1ac6d5694bf",
+        "parent": "34266a3f-60dd-43d1-84d9-2c4acfca8662",
+        "label": "访谈常客",
+        "x": 230,
+        "y": 116,
+        "color": "#2563eb",
+        "task": "done"
+      },
+      {
+        "id": "2ee439e8-35b3-4b8f-ae81-eb7dd389e39a",
+        "parent": "34266a3f-60dd-43d1-84d9-2c4acfca8662",
+        "label": "选定主题",
+        "x": 230,
+        "y": 186,
+        "color": "#2563eb",
+        "task": "done"
+      },
+      {
+        "id": "d019d75a-9d9a-4f2d-b73c-744650a95da5",
+        "parent": "34266a3f-60dd-43d1-84d9-2c4acfca8662",
+        "label": "确定场次",
+        "x": 230,
+        "y": 256,
+        "color": "#2563eb",
+        "task": "doing",
+        "note": "根据报名人数确定加场安排。"
+      },
+      {
+        "id": "af56b4be-aba9-4a7c-b2ed-f2785baaed4b",
+        "parent": "dc798602-4488-4a5f-9f40-e1c27c241d23",
+        "label": "宣传",
+        "x": 401,
+        "y": 46,
+        "color": "#0284c7"
+      },
+      {
+        "id": "1a45a837-4f43-43ed-827d-773c644dfc97",
+        "parent": "af56b4be-aba9-4a7c-b2ed-f2785baaed4b",
+        "label": "制作海报",
+        "x": 429,
+        "y": 116,
+        "color": "#0284c7",
+        "task": "done",
+        "marker": "star"
+      },
+      {
+        "id": "53f3b4d6-0864-4da8-8ba9-4eb31f96f11c",
+        "parent": "af56b4be-aba9-4a7c-b2ed-f2785baaed4b",
+        "label": "开放报名",
+        "x": 429,
+        "y": 186,
+        "color": "#0284c7",
+        "task": "todo"
+      },
+      {
+        "id": "85324c93-4aaa-4804-9757-a1f3dfa6c840",
+        "parent": "af56b4be-aba9-4a7c-b2ed-f2785baaed4b",
+        "label": "发布书单",
+        "x": 429,
+        "y": 256,
+        "color": "#0284c7",
+        "task": "todo"
+      },
+      {
+        "id": "93a57b9f-7acf-4964-84c4-6d07dcbb1e52",
+        "parent": "dc798602-4488-4a5f-9f40-e1c27c241d23",
+        "label": "活动日",
+        "x": 621,
+        "y": 46,
+        "color": "#7c3aed"
+      },
+      {
+        "id": "10f8e752-2373-4fb5-b21c-a78003f45533",
+        "parent": "93a57b9f-7acf-4964-84c4-6d07dcbb1e52",
+        "label": "布置场地",
+        "x": 649,
+        "y": 116,
+        "color": "#7c3aed",
+        "task": "todo"
+      },
+      {
+        "id": "8ced0382-03d6-4c89-973e-d04582b9f329",
+        "parent": "93a57b9f-7acf-4964-84c4-6d07dcbb1e52",
+        "label": "读者签到",
+        "x": 649,
+        "y": 186,
+        "color": "#7c3aed",
+        "task": "todo"
+      },
+      {
+        "id": "85b07482-80bf-4b70-93ce-bcaa52132d74",
+        "parent": "93a57b9f-7acf-4964-84c4-6d07dcbb1e52",
+        "label": "交流分享",
+        "x": 649,
+        "y": 256,
+        "color": "#7c3aed",
+        "task": "todo"
+      },
+      {
+        "id": "da7e58fe-0fa1-4245-9659-e5479812f462",
+        "parent": "dc798602-4488-4a5f-9f40-e1c27c241d23",
+        "label": "复盘",
+        "x": 820,
+        "y": 46,
+        "color": "#d97706"
+      },
+      {
+        "id": "f796b462-e981-4683-91cf-a34b93d30619",
+        "parent": "da7e58fe-0fa1-4245-9659-e5479812f462",
+        "label": "整理问卷",
+        "x": 848,
+        "y": 116,
+        "color": "#d97706",
+        "task": "todo"
+      },
+      {
+        "id": "04d60cb8-d7d3-4cfa-94a9-aa9f084b6854",
+        "parent": "da7e58fe-0fa1-4245-9659-e5479812f462",
+        "label": "回访读者",
+        "x": 848,
+        "y": 186,
+        "color": "#d97706",
+        "task": "todo"
+      },
+      {
+        "id": "a80cbbe7-6330-416e-a7ed-4bcebcce75f0",
+        "parent": "da7e58fe-0fa1-4245-9659-e5479812f462",
+        "label": "更新书单",
+        "x": 848,
+        "y": 256,
+        "color": "#d97706",
+        "task": "todo"
+      }
+    ],
+    "layout": "timeline"
+  }
+}

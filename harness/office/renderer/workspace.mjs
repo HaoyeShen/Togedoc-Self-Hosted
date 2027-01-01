@@ -145,7 +145,7 @@ export function initOffice({ host, getProject, icon, toast, askModel, hasModel, 
       else if (result?.saved) toast('已保存 ' + safeName);
     } catch (error) { toast(error.message || '文件导出失败。'); }
   }
-  const online = teamWorkspace({root:teamArea, editors, saveLocal, loadEditor, localFiles, openLocal:openDocument, icon, toast, onTeamDocument, draftPrompt, openGenerate, back:()=>showLibrary(),
+  const online = teamWorkspace({root:teamArea, editors, saveLocal, exportOffice:exportDocument, loadEditor, localFiles, openLocal:openDocument, icon, toast, onTeamDocument, draftPrompt, openGenerate, back:()=>showLibrary(),
     localCopy:(type,content,name)=>newFile(type,content,name,getProject().id,'',{shouldOpen:()=>false})});
   function enterTeam(file) {
     if (online.visible) return online.overview();
@@ -231,7 +231,7 @@ export function initOffice({ host, getProject, icon, toast, askModel, hasModel, 
     tools.append(undoButton, saveNow, commentButton(editorArea,file,{save}), iconAction('history', '文档版本', () => showVersions(file)), exportButton, upload);
     updateUndo();
     if (file.type === 'word') {
-      tools.append(iconAction('notes', '导出 Markdown (.md)', async () => {
+      tools.append(iconAction('markdown', '导出 Markdown (.md)', async () => {
         const { wordJsonToMarkdown } = await import('./studio/markdown.ts');
         await context.saveLocal(file.name.replace(/\.(?:md|docx)$/i, '') + '.md',
           new TextEncoder().encode(wordJsonToMarkdown(file.content)).buffer, 'text/markdown;charset=utf-8');
@@ -270,6 +270,7 @@ export function initOffice({ host, getProject, icon, toast, askModel, hasModel, 
     const context = {
       draftPrompt,
       exportAs: variant => exportDocument(file, variant),
+      exportOffice: exportDocument,
       async importFile(input) {
         const response = await officeRequest('import', input, { 'X-File-Name': encodeURIComponent(input.name) });
         const imported = await response.json();

@@ -108,7 +108,7 @@ export function wordEditor(host, file, save, toast, context, sharedDoc) {
   const sizeUpBtn = action('A+', () => stepFontSize(1), 'office-button office-step-btn');
   sizeUpBtn.title = '增大字号';
   sizeUpBtn.setAttribute('aria-label', '增大字号');
-  const formatPainterBtn = iconAction('palette', '格式刷（复制当前样式并刷选目标文字）', () => {
+  const formatPainterBtn = iconAction('format-painter', '格式刷（复制当前样式并刷选目标文字）', () => {
     if (formatPaintMarks) {
       formatPaintMarks = null;
       formatPainterBtn.setAttribute('aria-pressed', 'false');
@@ -135,7 +135,7 @@ export function wordEditor(host, file, save, toast, context, sharedDoc) {
   formatPainterBtn.setAttribute('aria-pressed', 'false');
 
   const taskListBtn = iconAction('rule', '待办清单', () => editor.chain().focus().toggleTaskList().run());
-  const calloutBtn = iconAction('notes', '插入提示框', () => {
+  const calloutBtn = iconAction('info', '插入提示框', () => {
     if (editor.isActive('callout')) {
       editor.chain().focus().lift('callout').run();
       return;
@@ -145,10 +145,10 @@ export function wordEditor(host, file, save, toast, context, sharedDoc) {
       insertBlock({ type: 'callout', attrs: { tone: 'info' }, content: [{ type: 'paragraph', content: [{ type: 'text', text: '提示内容' }] }] });
     }
   });
-  const codeBlockBtn = iconAction('shape', '代码块', () => editor.chain().focus().toggleCodeBlock().run());
+  const codeBlockBtn = iconAction('code', '代码块', () => editor.chain().focus().toggleCodeBlock().run());
   const mathBtn = iconAction('sigma', '插入 LaTeX 数学公式', insertMathFormula);
 
-  const font = iconSelect('text', '字体', [
+  const font = iconSelect('font', '字体', [
     ['', '默认字体'], ['Microsoft YaHei', '微软雅黑'], ['PingFang SC', '苹方'], ['SimSun', '宋体'],
     ['Arial', 'Arial'], ['Times New Roman', 'Times New Roman'], ['Menlo', 'Menlo'],
   ], '');
@@ -164,12 +164,12 @@ export function wordEditor(host, file, save, toast, context, sharedDoc) {
   });
   const color = iconColor('text', '文字颜色', '#0f172a');
   color.input.addEventListener('input', () => editor.chain().focus().setColor(color.input.value).run());
-  const highlight = iconColor('palette', '文字底色', '#fef08a');
+  const highlight = iconColor('highlight', '文字底色', '#fef08a');
   highlight.input.addEventListener('input', () => editor.chain().focus().setBackgroundColor(highlight.input.value).run());
   const align = iconSelect('align', '段落对齐',
     [['left', '左对齐'], ['center', '居中'], ['right', '右对齐'], ['justify', '两端对齐']], 'left');
   align.input.addEventListener('change', () => editor.chain().focus().setTextAlign(align.input.value).run());
-  const zoomSelect = iconSelect('zoom', '页面缩放', [
+  const zoomSelect = iconSelect('page-zoom', '页面缩放', [
     ['0.75', '75%'], ['0.9', '90%'], ['1', '100%'], ['1.15', '115%'], ['1.25', '125%'], ['1.5', '150%'], ['2', '200%'],
   ], '1');
   zoomSelect.input.addEventListener('change', () => {
@@ -178,14 +178,14 @@ export function wordEditor(host, file, save, toast, context, sharedDoc) {
     paper.style.zoom = String(z);
     statusZoom.textContent = '缩放 ' + Math.round(z * 100) + '%';
   });
-  const focusModeBtn = iconAction('fit', '专注写作模式', () => {
+  const focusModeBtn = iconAction('focus', '专注写作模式', () => {
     focusMode = !focusMode;
     host.classList.toggle('word-focus-mode', focusMode);
     focusModeBtn.setAttribute('aria-pressed', String(focusMode));
   });
   focusModeBtn.setAttribute('aria-pressed', 'false');
-  const exportMdBtn = iconAction('notes', '导出 Markdown (.md)', exportMarkdownFile);
-  const printPdfBtn = iconAction('page', '打印 / 导出 PDF', () => window.print());
+  const exportMdBtn = iconAction('markdown', '导出 Markdown (.md)', exportMarkdownFile);
+  const printPdfBtn = iconAction('print', '打印 / 导出 PDF', () => window.print());
 
   const image = imageField((src, alt) => {
     if (!editor.isDestroyed) editor.chain().focus().setImage({ src, alt }).run();
@@ -193,8 +193,8 @@ export function wordEditor(host, file, save, toast, context, sharedDoc) {
   const tableTools = [
     iconAction('row', '在表格中添加一行', () => editor.chain().focus().addRowAfter().run()),
     iconAction('column', '在表格中添加一列', () => editor.chain().focus().addColumnAfter().run()),
-    iconAction('up', '删除当前表格行', () => editor.chain().focus().deleteRow().run()),
-    iconAction('left', '删除当前表格列', () => editor.chain().focus().deleteColumn().run()),
+    iconAction('row-remove', '删除当前表格行', () => editor.chain().focus().deleteRow().run()),
+    iconAction('column-remove', '删除当前表格列', () => editor.chain().focus().deleteColumn().run()),
     iconAction('remove', '删除表格', () => editor.chain().focus().deleteTable().run()),
   ];
   const tableGroup = toolGroup(...tableTools);
@@ -205,8 +205,8 @@ export function wordEditor(host, file, save, toast, context, sharedDoc) {
       if (!editor.chain().focus().mergeCells().run()) toast('请先选中相邻的表格单元格。');
     }),
     iconAction('split', '拆分表格单元格', () => editor.chain().focus().splitCell().run()),
-    iconAction('heading', '切换表头行', () => editor.chain().focus().toggleHeaderRow().run()),
-    iconAction('columns', '切换表头列', () => editor.chain().focus().toggleHeaderColumn().run()),
+    iconAction('header-row', '切换表头行', () => editor.chain().focus().toggleHeaderRow().run()),
+    iconAction('header-column', '切换表头列', () => editor.chain().focus().toggleHeaderColumn().run()),
   ];
   const outline = el('nav', 'word-outline');
   outline.setAttribute('aria-label', '文档大纲');
@@ -227,26 +227,26 @@ export function wordEditor(host, file, save, toast, context, sharedDoc) {
   }, toast, context);
   const views = wordViews(host, wrap, paper, editor, outlineButton, context, () => file.content);
   toolPages(tools, [
-    ['文字格式', 'bold', toolGroup(undo, redo, formatPainterBtn),
+    ['文字格式', 'text-format', toolGroup(undo, redo, formatPainterBtn),
       toolGroup(stylePicker.control, size.control, sizeDownBtn, sizeUpBtn, ...commands.slice(0, 4).map(item => item.control))],
-    ['段落与颜色', 'align',
+    ['段落与颜色', 'paragraph',
       toolGroup(align.control, iconAction('indent', '段落缩进与行距', paragraphLayout), ...commands.slice(4).map(item => item.control), taskListBtn),
-      toolGroup(color.control, highlight.control, iconAction('erase', '清除文字格式', () => editor.chain().focus().unsetAllMarks().run()))],
-    ['字体与字符', 'text', toolGroup(font.control, ...vertical.map(item => item.control))],
-    ['插入与导航', 'page', toolGroup(iconAction('image', '插入图片', () => image.click()), image,
+      toolGroup(color.control, highlight.control, iconAction('clear-format', '清除文字格式', () => editor.chain().focus().unsetAllMarks().run()))],
+    ['字体与字符', 'type-case', toolGroup(font.control, ...vertical.map(item => item.control))],
+    ['插入与导航', 'insert', toolGroup(iconAction('image-add', '插入图片', () => image.click()), image,
       calloutBtn, codeBlockBtn, mathBtn,
       iconAction('divider', '插入分隔线', () => editor.chain().focus().setHorizontalRule().run()),
       iconAction('link', '编辑超链接', editLink), iconAction('footnote', '插入或编辑脚注', () => editFootnote()),
-      iconAction('search', '查找与替换', findReplace), outlineButton)],
-    ['表格', 'table', toolGroup(iconAction('table', '插入表格', insertTable)),
+      iconAction('replace', '查找与替换', findReplace), outlineButton)],
+    ['表格', 'grid', toolGroup(iconAction('table', '插入表格', insertTable)),
       tableGroup, toolGroup(...tableCommands)],
-    ['页面设置', 'page', toolGroup(iconAction('layout', '纸张与页边距', editPageSettings),
-      iconAction('divider', '插入分页符', insertPageBreak),
-      iconAction('notes', '页眉、页脚与页码', editPageText), iconAction('palette', '编辑 Word 主题', editTheme),
-      iconAction('outline', '章节导航', navigateSections)), ...layoutCommands.groups],
-    ['引用', 'link', ...references.groups],
-    ['审阅', 'rule', ...review.groups],
-    ['视图', 'outline', toolGroup(zoomSelect.control, focusModeBtn, exportMdBtn, printPdfBtn), ...views],
+    ['页面设置', 'page', toolGroup(iconAction('margins', '纸张与页边距', editPageSettings),
+      iconAction('page-break', '插入分页符', insertPageBreak),
+      iconAction('header-footer', '页眉、页脚与页码', editPageText), iconAction('palette', '编辑 Word 主题', editTheme),
+      iconAction('chapters', '章节导航', navigateSections)), ...layoutCommands.groups],
+    ['引用', 'book', ...references.groups],
+    ['审阅', 'review', ...review.groups],
+    ['视图', 'eye', toolGroup(zoomSelect.control, focusModeBtn, exportMdBtn, printPdfBtn), ...views],
   ]);
   for (const button of tools.querySelectorAll('button')) button.addEventListener('mousedown', event => {
     if (!button.closest('.office-tool-pager')) event.preventDefault();

@@ -45,6 +45,7 @@ import {
   Check,
   Copy,
   Download,
+  FileArchive,
   Pencil,
   FolderInput,
   Loader2,
@@ -1486,7 +1487,7 @@ function fileActions(file: FileItem, edit: boolean, canPurge: boolean) {
   ];
   return [
     { id: "open", label: "打开", icon: FolderOpen },
-    ...(isPersonal(file.id)?[{id:"backup",label:"导出本机备份",icon:Download}]:[]),
+    ...(isPersonal(file.id)?[{id:"backup",label:"导出本机备份",icon:FileArchive}]:[]),
     { id: "rename", label: "重命名", icon: Pencil },
     ...(!isPersonal(file.id) && file.type !== "folder" ? [{ id: "share", label: "分享与协作", icon: Users }] : []),
     { id: "move", label: "移动到", icon: FolderInput },

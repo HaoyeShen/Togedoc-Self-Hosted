@@ -10,7 +10,7 @@ export const formats = {
 
 export const limits = { sheets: 30, rows: 1000, columns: 100, slides: 200, nodes: 500 };
 export const mapColors = ['#2563eb', '#0284c7', '#7c3aed', '#d97706', '#e11d48', '#4f46e5'];
-export const mindLayouts = { right: '向右展开', left: '向左展开', both: '左右展开', down: '组织架构' };
+export const mindLayouts = { right: '向右展开', left: '向左展开', both: '左右展开', down: '组织架构', timeline: '时间轴', tree: '目录树' };
 export const mindThemes = {
   cobalt: { label: '纯净蓝白', background: '#f6f8fb', surface: '#ffffff', ink: '#0f172a' },
   sage: { label: '晴空雾白', background: '#f8fafc', surface: '#ffffff', ink: '#1e293b' },
@@ -78,7 +78,8 @@ export function sheetName(value, fallback) {
 
 export function mindCard(node) {
   const prefix = mindMarkers[node.marker] ? mindMarkers[node.marker] + ' ' : '';
-  const label = prefix + (node.label || '未命名主题');
+  const task = { todo: '○ ', doing: '◐ ', done: '☑ ' }[node.task];
+  const label = (typeof task === 'string' ? task : '') + prefix + (node.label || '未命名主题');
   const lines = [];
   let line = '', used = 0, widest = 0;
   function flush() { lines.push(line); widest = Math.max(widest, used); line = ''; used = 0; }
@@ -122,6 +123,37 @@ export function layoutMind(nodes, direction = 'right') {
   }
   const root = byParent.get(null)?.[0];
   if (!root) return nodes;
+  if (direction === 'tree') {
+    let top = 38;
+    function place(node, depth) {
+      node.x = 36 + depth * 35;
+      node.y = top;
+      top += mindCard(node).height + (node.summary ? 42 : 22);
+      for (const child of byParent.get(node.id) ?? []) place(child, depth + 1);
+    }
+    place(root, 0);
+    return nodes;
+  }
+  if (direction === 'timeline') {
+    // One column per milestone, with compact, chronological substeps.
+    root.x = 36;
+    root.y = 46;
+    let x = root.x + mindCard(root).width + 62;
+    for (const milestone of byParent.get(root.id) ?? []) {
+      let y = root.y, right = x;
+      function place(node, depth) {
+        const card = mindCard(node);
+        node.x = x + depth * 28;
+        node.y = y;
+        y += card.height + 32;
+        right = Math.max(right, node.x + card.width);
+        for (const child of byParent.get(node.id) ?? []) place(child, depth + 1);
+      }
+      place(milestone, 0);
+      x = right + 62;
+    }
+    return nodes;
+  }
   visit(root, 0, direction === 'left' ? -1 : 1);
   const offset = 36 - Math.min(...nodes.map(node => node.x));
   if (offset) for (const node of nodes) node.x += offset;
@@ -133,6 +165,13 @@ export function mindConnector(from, to, direction, relation = false) {
   if (relation) {
     const x = from.x + a.width / 2, y = from.y + a.height / 2, endX = to.x + b.width / 2, endY = to.y + b.height / 2;
     return 'M' + x + ' ' + y + ' Q' + ((x + endX) / 2 + 28) + ' ' + ((y + endY) / 2 - 55) + ' ' + endX + ' ' + endY;
+  }
+  if (direction === 'timeline' && from.parent === null) {
+    return 'M' + (from.x + a.width / 2) + ' ' + from.y + 'V' + Math.max(8, from.y - 24) +
+      'H' + (to.x + b.width / 2) + 'V' + to.y;
+  }
+  if (direction === 'tree' || direction === 'timeline') {
+    return 'M' + (from.x + 14) + ' ' + (from.y + a.height) + 'V' + (to.y + b.height / 2) + 'H' + to.x;
   }
   if (direction === 'down') {
     const x = from.x + a.width / 2, y = from.y + a.height, endX = to.x + b.width / 2, endY = to.y;

@@ -95,7 +95,7 @@ function numberInput(label, value, min, max) {
 }
 
 export function wordLayoutTools(host, editor, settings, applySettings, insertBlock, toast) {
-  const decorations = iconAction('palette', '页面边框、背景与水印', () => {
+  const decorations = iconAction('page-border', '页面边框、背景与水印', () => {
     const old = settings();
     const border = field('input', '页面边框颜色'); border.type = 'color'; border.value = validColor(old.border, '#a6b5c8');
     const background = field('input', '页面背景颜色'); background.type = 'color'; background.value = validColor(old.background, '#ffffff');
@@ -107,11 +107,11 @@ export function wordLayoutTools(host, editor, settings, applySettings, insertBlo
     editDialog(host, '页面边框、背景与水印', [['边框', frame], ['边框颜色', border], ['背景色', colored], ['颜色', background],
       ['水印文字（留空移除）', mark]], () => applySettings({ border: frame.checked ? border.value : '', background: colored.checked ? background.value : '', watermark: mark.value.trim() }));
   });
-  const direction = iconSelect('columns', '页面文字方向', [['horizontal', '横排'], ['vertical', '竖排']], 'horizontal');
+  const direction = iconSelect('text-direction', '页面文字方向', [['horizontal', '横排'], ['vertical', '竖排']], 'horizontal');
   direction.input.addEventListener('change', () => applySettings({ vertical: direction.input.value === 'vertical' }));
-  const grid = iconAction('table', '稿纸网格', () => applySettings({ manuscript: !settings().manuscript }));
-  const line = iconAction('list-numbered', '连续行号', () => applySettings({ lineNumbers: !settings().lineNumbers }));
-  const cover = iconAction('page', '插入封面', () => {
+  const grid = iconAction('manuscript', '稿纸网格', () => applySettings({ manuscript: !settings().manuscript }));
+  const line = iconAction('line-numbers', '连续行号', () => applySettings({ lineNumbers: !settings().lineNumbers }));
+  const cover = iconAction('cover', '插入封面', () => {
     const title = field('input', '封面标题', '文档标题');
     const sub = field('input', '封面副标题');
     title.maxLength = 120;
@@ -121,11 +121,11 @@ export function wordLayoutTools(host, editor, settings, applySettings, insertBlo
       editor.chain().focus().insertContentAt(0, { type: 'wordBlock', attrs: { kind: 'cover', title: title.value.trim(), subtitle: sub.value.trim() } }).run();
     }, '插入');
   });
-  const section = iconAction('divider', '插入分节符', () => {
+  const section = iconAction('section-break', '插入分节符', () => {
     const type = selectField('分节方式', [['nextPage', '下一页'], ['continuous', '连续'], ['oddPage', '奇数页'], ['evenPage', '偶数页']], 'nextPage');
     editDialog(host, '插入分节符', [['方式', type]], () => insertBlock({ type: 'wordBlock', attrs: { kind: 'section', mode: type.value } }), '插入');
   });
-  const deleteSection = iconAction('remove', '删除最近的分节符', () => {
+  const deleteSection = iconAction('remove-section', '删除最近的分节符', () => {
     const point = editor.state.selection.from;
     const edges = [];
     editor.state.doc.descendants((node, pos) => {
@@ -147,12 +147,12 @@ export function wordLayoutTools(host, editor, settings, applySettings, insertBlo
 
 export function wordReferenceTools(host, editor, insertBlock, editFootnote, toast, context, editNoteSeparators) {
   let depth = 3;
-  const type = iconSelect('outline', '插入目录或索引', [['', '选择目录'], ...['toc', 'figures', 'tables', 'index'].map(kind => [kind, catalogNames[kind]])], '');
+  const type = iconSelect('toc', '插入目录或索引', [['', '选择目录'], ...['toc', 'figures', 'tables', 'index'].map(kind => [kind, catalogNames[kind]])], '');
   type.input.addEventListener('change', () => {
     if (type.input.value) insertBlock({ type: 'wordBlock', attrs: { kind: type.input.value, level: depth } });
     type.input.value = '';
   });
-  const levels = iconSelect('heading', '目录显示级别', [[1, '一级标题'], [2, '两级标题'], [3, '三级标题']], '3');
+  const levels = iconSelect('heading-levels', '目录显示级别', [[1, '一级标题'], [2, '两级标题'], [3, '三级标题']], '3');
   levels.input.addEventListener('change', () => {
     depth = Number(levels.input.value);
     const tr = editor.state.tr;
@@ -238,14 +238,14 @@ export function wordReferenceTools(host, editor, insertBlock, editFootnote, toas
     if (anchor) jump(anchor);
   });
   return { refresh, groups: [
-    toolGroup(type.control, levels.control, iconAction('history', '更新目录与索引', () => { refresh(); toast('已更新目录与索引。'); }),
-      agentTool('outline', 'Agent 生成目录结构', '请为这份文档提出清晰的目录结构，建议各节标题和层级。', context)),
-    toolGroup(iconAction('footnote', '编辑脚注', () => editFootnote(undefined, 'footnote')), iconAction('up', '上一条脚注', () => navigate('footnote', -1)),
-      iconAction('down', '下一条脚注', () => navigate('footnote', 1)), iconAction('notes', '插入或编辑尾注', () => editFootnote(undefined, 'endnote')),
-      iconAction('up', '上一条尾注', () => navigate('endnote', -1)), iconAction('down', '下一条尾注', () => navigate('endnote', 1)),
-      iconAction('divider', '脚注与尾注分隔线', editNoteSeparators)),
-    toolGroup(iconAction('heading', '插入题注', caption), iconAction('link', '插入交叉引用', crossReference), iconAction('flag', '标记索引项', markIndex)),
-    ...(context?.makeCopy ? [toolGroup(iconAction('copy', '使用数据批量生成邮件', () => mailMerge(host, editor, context, toast)))] : []),
+    toolGroup(type.control, levels.control, iconAction('refresh', '更新目录与索引', () => { refresh(); toast('已更新目录与索引。'); }),
+      agentTool('auto-outline', 'Agent 生成目录结构', '请为这份文档提出清晰的目录结构，建议各节标题和层级。', context)),
+    toolGroup(iconAction('footnote', '编辑脚注', () => editFootnote(undefined, 'footnote')), iconAction('footnote-prev', '上一条脚注', () => navigate('footnote', -1)),
+      iconAction('footnote-next', '下一条脚注', () => navigate('footnote', 1)), iconAction('endnote', '插入或编辑尾注', () => editFootnote(undefined, 'endnote')),
+      iconAction('endnote-prev', '上一条尾注', () => navigate('endnote', -1)), iconAction('endnote-next', '下一条尾注', () => navigate('endnote', 1)),
+      iconAction('note-separator', '脚注与尾注分隔线', editNoteSeparators)),
+    toolGroup(iconAction('caption', '插入题注', caption), iconAction('cross-reference', '插入交叉引用', crossReference), iconAction('flag', '标记索引项', markIndex)),
+    ...(context?.makeCopy ? [toolGroup(iconAction('mail-merge', '使用数据批量生成邮件', () => mailMerge(host, editor, context, toast)))] : []),
   ] };
 }
 
@@ -322,12 +322,12 @@ function delimitedRows(source) {
 
 export function wordReviewTools(host, editor, wrap, getContent, setReview, toast, context) {
   const review = () => getContent().review ?? {};
-  const tracking = iconAction('animation', '开启或停止文字修订', () => setReview({ tracking: !review().tracking }));
-  const lock = iconAction('rule', '限制编辑或解除定稿', () => {
+  const tracking = iconAction('track-changes', '开启或停止文字修订', () => setReview({ tracking: !review().tracking }));
+  const lock = iconAction('lock', '限制编辑或解除定稿', () => {
     if (review().locked) setReview({ locked: false });
     else editDialog(host, '文档定稿', [], () => setReview({ locked: true, tracking: false }), '设为只读').status.textContent = '应用内将限制正文和 Agent 编辑。可从审阅页解除定稿。';
   });
-  const view = iconSelect('eye-off', '修订显示方式', [['markup', '显示标记'], ['final', '最终状态'], ['original', '原始状态']], 'markup');
+  const view = iconSelect('review-mode', '修订显示方式', [['markup', '显示标记'], ['final', '最终状态'], ['original', '原始状态']], 'markup');
   const original = el('div', 'tiptap word-original-preview');
   original.hidden = true;
   original.setAttribute('aria-label', '修订前正文');
@@ -346,7 +346,7 @@ export function wordReviewTools(host, editor, wrap, getContent, setReview, toast
     refreshOriginal();
   });
   editor.on('update', refreshOriginal);
-  const spell = iconAction('rule', '切换拼写检查', () => {
+  const spell = iconAction('spell-check', '切换拼写检查', () => {
     editor.view.dom.spellcheck = !editor.view.dom.spellcheck;
     spell.setAttribute('aria-pressed', String(editor.view.dom.spellcheck));
   });
@@ -496,8 +496,8 @@ export function wordReviewTools(host, editor, wrap, getContent, setReview, toast
     const choice = selectField('批处理修订', [['accept', '接受全部修订'], ['reject', '拒绝全部修订']], 'accept');
     editDialog(host, '批处理修订', [['操作', choice]], () => resolveChange(choice.value === 'accept', true));
   }
-  const editControls = [tracking, iconAction('rule', '接受当前修订', () => resolveChange(true)),
-    iconAction('remove', '拒绝当前修订', () => resolveChange(false)), iconAction('copy', '接受或拒绝全部修订', resolveAll)];
+  const editControls = [tracking, iconAction('accept', '接受当前修订', () => resolveChange(true)),
+    iconAction('reject', '拒绝当前修订', () => resolveChange(false)), iconAction('resolve-all', '接受或拒绝全部修订', resolveAll)];
   const summarize = content => (content.content ?? []).map(wordText).filter(Boolean);
   function convert(converter) {
     if (review().locked) return toast('请先解除定稿。');
@@ -523,26 +523,26 @@ export function wordReviewTools(host, editor, wrap, getContent, setReview, toast
       if (editor.isEditable === Boolean(review().locked)) editor.setEditable(!review().locked, false);
     },
     groups: [
-      toolGroup(...editControls, view.control, iconAction('up', '上一处修订', () => navigate(-1, kinds)), iconAction('down', '下一处修订', () => navigate(1, kinds)), lock),
+      toolGroup(...editControls, view.control, iconAction('change-prev', '上一处修订', () => navigate(-1, kinds)), iconAction('change-next', '下一处修订', () => navigate(1, kinds)), lock),
       toolGroup(iconAction('comment', '插入、查看或删除 Word 批注', comments),
-        iconAction('eye-off', '显示修订标记', markup), iconAction('outline', '打开 Word 审阅窗格', reviewPane),
-        iconAction('up', '上一条批注', () => navigate(-1, ['wordComment'])), iconAction('down', '下一条批注', () => navigate(1, ['wordComment'])),
-        iconAction('list-numbered', '字数统计', statistics), spell),
+        iconAction('markup', '显示修订标记', markup), iconAction('review-panel', '打开 Word 审阅窗格', reviewPane),
+        iconAction('comment-prev', '上一条批注', () => navigate(-1, ['wordComment'])), iconAction('comment-next', '下一条批注', () => navigate(1, ['wordComment'])),
+        iconAction('word-count', '字数统计', statistics), spell),
       toolGroup(...compareFile(host, context, 'Word 文档比较', () => summarize(getContent()), summarize, '.docx,.txt,.md', toast),
-        iconAction('play', '朗读 Word 正文', () => readAloud(summarize(getContent()).join('。'), toast)),
-        agentTool('rule', 'Agent 校对', '请校对这份文档，标出错别字、语病和格式问题。', context),
-        agentTool('text', 'Agent 全文润色', '请保持原意，润色当前文档，并将改动应用到文档。', context),
-        agentTool('text', 'Agent 翻译', '请先确认目标语言，再翻译当前文档。', context)),
-      toolGroup(...conversionTools(convert), iconAction('text', 'Word 画笔', () => {
+        iconAction('read-aloud', '朗读 Word 正文', () => readAloud(summarize(getContent()).join('。'), toast)),
+        agentTool('proofread', 'Agent 校对', '请校对这份文档，标出错别字、语病和格式问题。', context),
+        agentTool('polish', 'Agent 全文润色', '请保持原意，润色当前文档，并将改动应用到文档。', context),
+        agentTool('translate', 'Agent 翻译', '请先确认目标语言，再翻译当前文档。', context)),
+      toolGroup(...conversionTools(convert), iconAction('pen', 'Word 画笔', () => {
         if (review().locked) return toast('请先解除定稿。');
         drawInk(host, src => editor.chain().focus().setImage({ src, alt: '笔迹' }).run());
-      }), ...(context?.encrypt ? [iconAction('rule', '导出加密 Word 文档', () => context.encrypt())] : [])),
+      }), ...(context?.encrypt ? [iconAction('file-lock', '导出加密 Word 文档', () => context.encrypt())] : [])),
     ],
   };
 }
 
 export function wordViews(host, wrap, paper, editor, outlineButton, context, getContent) {
-  const change = iconSelect('outline', 'Word 视图模式', [['page', '页面'], ['web', 'Web 版式'], ['writing', '写作模式'], ['outline', '大纲']], 'page');
+  const change = iconSelect('view-mode', 'Word 视图模式', [['page', '页面'], ['web', 'Web 版式'], ['writing', '写作模式'], ['outline', '大纲']], 'page');
   change.input.addEventListener('change', () => {
     wrap.dataset.view = change.input.value;
     const outline = outlineButton.getAttribute('aria-pressed') === 'true';
@@ -566,13 +566,13 @@ export function wordViews(host, wrap, paper, editor, outlineButton, context, get
     body.replaceChildren(...[...editor.view.dom.childNodes].map(node => node.cloneNode(true)));
     secondary.scrollTop = scroll;
   }
-  const split = iconAction('split', '拆分 Word 编辑窗口', () => {
+  const split = iconAction('split-view', '拆分 Word 编辑窗口', () => {
     secondary.hidden = !secondary.hidden;
     split.setAttribute('aria-pressed', String(!secondary.hidden));
     synchronize.disabled = secondary.hidden;
     renderSplit();
   });
-  const synchronize = iconAction('align', '同步滚动', () => {
+  const synchronize = iconAction('sync-scroll', '同步滚动', () => {
     sync = !sync;
     synchronize.setAttribute('aria-pressed', String(sync));
     if (sync) secondary.scrollTop = wrap.scrollTop;
@@ -580,7 +580,7 @@ export function wordViews(host, wrap, paper, editor, outlineButton, context, get
   synchronize.disabled = true;
   let syncWindow = false;
   let windowScroll;
-  const standalone = iconAction('page', '在独立窗口打开 Word 文档', () => {
+  const standalone = iconAction('open-window', '在独立窗口打开 Word 文档', () => {
     void context.openWordWindow(ratio => {
       if (syncWindow && Number.isFinite(ratio)) {
         windowScroll = Math.round(ratio * (wrap.scrollHeight - wrap.clientHeight));
@@ -588,11 +588,11 @@ export function wordViews(host, wrap, paper, editor, outlineButton, context, get
       }
     });
   });
-  const syncStandalone = iconAction('align', '同步独立窗口滚动', () => {
+  const syncStandalone = iconAction('sync-window', '同步独立窗口滚动', () => {
     syncWindow = !syncWindow;
     syncStandalone.setAttribute('aria-pressed', String(syncWindow));
   });
-  const arrangements = iconSelect('columns', '重排文档窗口', [['', '重排窗口'], ['horizontal', '并排'], ['vertical', '上下'], ['cascade', '层叠']], '');
+  const arrangements = iconSelect('windows', '重排文档窗口', [['', '重排窗口'], ['horizontal', '并排'], ['vertical', '上下'], ['cascade', '层叠']], '');
   arrangements.input.addEventListener('change', () => {
     if (arrangements.input.value) window.harnessDesktop.arrangeAuxiliary(arrangements.input.value);
     arrangements.input.value = '';
@@ -627,7 +627,7 @@ export function wordViews(host, wrap, paper, editor, outlineButton, context, get
       const columns = el('div', 'word-compare-pages');
       const controls = el('div', 'word-preview-controls');
       let linked = true;
-      const link = iconAction('align', '同步比较滚动', () => {
+      const link = iconAction('sync-scroll', '同步比较滚动', () => {
         linked = !linked;
         link.setAttribute('aria-pressed', String(linked));
       });
@@ -659,7 +659,7 @@ export function wordViews(host, wrap, paper, editor, outlineButton, context, get
     dialog.setAttribute('aria-label', 'Word 分页预览');
     const pages = el('div', 'word-preview-pages word-preview-multi');
     const controls = el('div', 'word-preview-controls');
-    const toggle = iconSelect('layout', '预览布局', [['single', '单页'], ['multi', '多页']], 'multi');
+    const toggle = iconSelect('page-preview', '预览布局', [['single', '单页'], ['multi', '多页']], 'multi');
     toggle.input.addEventListener('change', () => pages.classList.toggle('word-preview-multi', toggle.input.value === 'multi'));
     controls.append(toggle.control, iconAction('close', '关闭分页预览', () => dialog.close()));
     pages.append(renderWordPages(editor.schema, getContent()));
@@ -668,24 +668,24 @@ export function wordViews(host, wrap, paper, editor, outlineButton, context, get
     dialog.addEventListener('close', () => dialog.remove(), { once: true });
     dialog.showModal();
   }
-  const options = [['word-eye', '护眼模式', 'center'], ['word-ruler', '显示标尺', 'align'], ['word-grid', '显示网格线', 'table'],
-    ['word-table-grid', '显示表格虚框', 'columns'], ['word-format-mark', '显示格式标记', 'outline']]
+  const options = [['word-eye', '护眼模式', 'reading'], ['word-ruler', '显示标尺', 'ruler'], ['word-grid', '显示网格线', 'grid-lines'],
+    ['word-table-grid', '显示表格虚框', 'table-grid'], ['word-format-mark', '显示格式标记', 'pilcrow']]
     .map(([cls, label, icon]) => {
       const button = iconAction(icon, label, () => button.setAttribute('aria-pressed', String(wrap.classList.toggle(cls))));
       button.setAttribute('aria-pressed', 'false');
       return button;
     });
   return [
-    toolGroup(change.control, zoom.control, iconAction('fit', '适应页宽', () => {
+    toolGroup(change.control, zoom.control, iconAction('fit-width', '适应页宽', () => {
       const width = parseFloat(paper.style.getPropertyValue('--word-width')) || 780;
       paper.style.zoom = String(Math.min(1, (wrap.clientWidth - 35) / width));
-    }), iconAction('expand', '全屏显示正文', () => {
+    }), iconAction('fullscreen', '全屏显示正文', () => {
       if (document.fullscreenElement) void document.exitFullscreen();
       else void wrap.requestFullscreen().catch(() => {});
     })),
     toolGroup(outlineButton.cloneNode(true), ...options),
-    toolGroup(split, synchronize, iconAction('copy', 'Word 单页与多页预览', pagePreview),
-      ...(context?.importFile ? [iconAction('split', 'Word 并排比较', () => comparison.click()), comparison] : [])),
+    toolGroup(split, synchronize, iconAction('page-preview', 'Word 单页与多页预览', pagePreview),
+      ...(context?.importFile ? [iconAction('compare-side', 'Word 并排比较', () => comparison.click()), comparison] : [])),
     ...(context?.openWordWindow && window.harnessDesktop?.openAuxiliary ? [toolGroup(standalone, syncStandalone, arrangements.control)] : []),
   ].map((group, index) => {
     if (index === 1) group.firstChild.addEventListener('click', () => {

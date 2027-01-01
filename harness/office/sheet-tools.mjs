@@ -14,8 +14,8 @@ export const sheetCell = (row, column) => colName(column) + (row + 1);
 export const rangeAddress = range => sheetCell(range.top, range.left) + ':' + sheetCell(range.bottom, range.right);
 export const rangeContains = (range, row, column) => row >= range.top && row <= range.bottom && column >= range.left && column <= range.right;
 
-export function sheetValue(sheet, key) {
-  return sheet.kinds?.[key] === 's' ? sheet.cells[key] ?? '' : calculate(key, sheet.cells);
+export function sheetValue(sheet, key, cache) {
+  return sheet.kinds?.[key] === 's' ? sheet.cells[key] ?? '' : calculate(key, sheet.cells, undefined, cache, sheet.kinds);
 }
 
 export function shownRow(sheet, row) {

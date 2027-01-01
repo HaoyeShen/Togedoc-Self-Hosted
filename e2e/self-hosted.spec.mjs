@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { checkToolbarIcons } from './toolbar-icons.ts';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
@@ -183,6 +184,7 @@ test('local registration and Harness work without an upstream service', async ({
     await page.goto(base+'/file/'+cloud);
     const webEditor = page.locator('.ProseMirror[contenteditable=true]:visible').first();
     await expect(webEditor).toContainText('存放在本组织的云文档内容',{timeout:12000});
+    await checkToolbarIcons(page);
 
     // Exchange real edits over the live collaboration socket in both directions.
     await page.goto(base+'/file/'+doc.id);
@@ -239,6 +241,50 @@ test('local registration and Harness work without an upstream service', async ({
       child.kill();
       await done;
     }));
+    await rm(tmp, {recursive:true, force:true});
+  }
+});
+
+test('Harness ribbon commands keep distinct icons, including collapsed branches', async ({page}) => {
+  const tmp = await mkdtemp(join(tmpdir(), 'togedoc-tools-'));
+  const guard = join(tmp, 'egress');
+  const serverPort = String(await port());
+  const base = 'http://127.0.0.1:' + serverPort;
+  const service = spawn(process.execPath, ['--import', './e2e/no-network.mjs', 'harness/server.mjs'], {
+    stdio: 'ignore',
+    env: { PATH:process.env.PATH, SYSTEMROOT:process.env.SYSTEMROOT, PORT:serverPort, HOME:tmp,
+      TEST_GUARD:guard, TOGEDOC_TEAM_STATE_DIR:join(tmp, 'harness') },
+  });
+  try {
+    await expect.poll(() => fetch(base).then(r => r.ok).catch(() => false), {timeout:15000}).toBe(true);
+    await page.route('**/*', route => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
+    await page.goto(base);
+    for (const type of ['word', 'sheet', 'slide', 'mind']) {
+      await page.locator('.office-create-grid .office-create-card.' + type).click();
+      await checkToolbarIcons(page);
+      if (type === 'mind') {
+        const fold = page.getByRole('button', {name:'折叠所选分支'});
+        if (await fold.isDisabled()) {
+          await page.getByRole('button', {name:'添加子主题'}).click();
+          await page.locator('.office-ribbon-section').filter({hasText:'视图'}).click();
+          await page.getByRole('button', {name:'定位中心主题'}).click();
+          await page.locator('.office-ribbon-section').filter({hasText:'主题与分支'}).click();
+        }
+        await fold.click();
+        await expect(page.getByRole('button', {name:'展开所选分支'})).toBeVisible();
+        await checkToolbarIcons(page);
+        await page.getByRole('button', {name:'展开全部分支'}).click();
+        await expect(fold).toBeVisible();
+      }
+      await page.locator('.office-back:visible').click();
+    }
+    expect(existsSync(guard)).toBe(false);
+  } finally {
+    if (service.exitCode === null && !service.signalCode) {
+      const closed = once(service, 'close');
+      service.kill();
+      await closed;
+    }
     await rm(tmp, {recursive:true, force:true});
   }
 });

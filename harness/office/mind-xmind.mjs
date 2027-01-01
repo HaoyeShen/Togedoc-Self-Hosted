@@ -6,6 +6,7 @@ const markers = {
   star: Marker.Star.orange, done: Marker.Task.done, question: Marker.Flag.blue, alert: Marker.Flag.red,
   smile: Marker.Smiley.smile, idea: Marker.Star.green, heart: Marker.Star.red,
 };
+const tasks = { todo: Marker.Task.start, doing: Marker.Task.half, done: Marker.Task.done };
 const orientations = { right: 'org.xmind.ui.logic.right', left: 'org.xmind.ui.logic.left', both: 'org.xmind.ui.map', down: 'org.xmind.ui.org-chart.down' };
 
 export async function exportXmind(name, content) {
@@ -23,7 +24,10 @@ export async function exportXmind(name, content) {
     const note = [node.note, !children.length ? node.summary : ''].filter(Boolean).join('\n');
     if (note) builder.note(note);
     if (node.tag) builder.labels([node.tag]);
-    if (Object.hasOwn(markers, node.marker)) builder.markers([markers[node.marker]]);
+    const marks = [];
+    if (Object.hasOwn(markers, node.marker) && !(node.task && node.marker === 'done')) marks.push(markers[node.marker]);
+    if (Object.hasOwn(tasks, node.task)) marks.push(tasks[node.task]);
+    if (marks.length) builder.markers(marks);
     if (embeddedImage(node.image)) {
       const [, type, data] = /^data:image\/(\w+);base64,(.+)$/.exec(node.image);
       builder.image({ name: 'image.' + type, data: Buffer.from(data, 'base64') });
@@ -87,7 +91,9 @@ export async function importXmind(buffer) {
     if (typeof source.notes?.plain?.content === 'string') node.note = source.notes.plain.content.trim().slice(0, 2000);
     if (typeof source.labels?.[0] === 'string') node.tag = source.labels[0].slice(0, 24);
     const mark = Object.keys(mindMarkers).find(key => source.markers?.some?.(value => value.markerId === markers[key]?.id));
-    if (mark) node.marker = mark;
+    const task = Object.keys(tasks).find(key => source.markers?.some?.(value => value.markerId === tasks[key].id));
+    if (task) node.task = task;
+    if (mark && !(task && mark === 'done')) node.marker = mark;
     const url = officeLink(source.href);
     if (url) node.url = url;
     const summary = source.children?.summary?.find?.(item => item.id === source.summaries?.[0]?.topicId)?.title;

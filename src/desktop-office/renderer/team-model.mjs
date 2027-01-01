@@ -1,4 +1,5 @@
 import { uuidv4 } from 'lib0/random';
+import { orderedNodes } from '../mind-tools.mjs';
 import { getSchema } from '@tiptap/core';
 import { prosemirrorJSONToYXmlFragment, yXmlFragmentToProsemirrorJSON } from '@tiptap/y-tiptap';
 import { wordExtensions } from '../word-schema.mjs';
@@ -94,7 +95,7 @@ export function readModel(doc, type) {
     }
     for (const id of path) visited.add(id);
   }
-  return { ...properties, nodes };
+  return { ...properties, nodes: orderedNodes(nodes) };
 }
 export function writeModel(doc, type, before, after, { replaceWord = false } = {}) {
   doc.transact(() => {

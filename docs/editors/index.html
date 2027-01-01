@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Togedoc · 编辑器快速上手</title>
+<style>
+:root{color-scheme:light;--blue:#2563eb;--bg:#f6f8fb;--paper:#fff;--ink:#101c35;--text:#485a75;--line:#dce4f0;--soft:#eff5ff;--muted:#526886;--icon:#2563eb}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);font:15px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased}
+header{background:var(--paper);border-bottom:1px solid var(--line)}
+.row,.page{width:min(1150px,92%);margin:auto}
+.row,nav,.keys,.foot,.wordmark,.download{display:flex;align-items:center}
+.row{justify-content:space-between;padding:17px 0}
+.wordmark{font-size:25px;letter-spacing:-1px;font-weight:730;line-height:1;gap:10px}
+.wordmark span,.tabs[aria-selected=true],.label{color:var(--icon)}
+.wordmark img{width:32px;height:32px}
+.row small,footer,.label,.foot{font-size:13px;color:var(--muted)}
+.page{padding:36px 0 30px}
+.keys{gap:6px;font-size:13px;color:var(--text)}
+kbd{display:inline-block;color:var(--ink);border-radius:6px;padding:2px 7px;background:var(--bg);font:550 13px/1.5 -apple-system,sans-serif;border:1px solid var(--line);box-shadow:0 1px var(--line)}
+h1{font-size:clamp(26px,3vw,37px);letter-spacing:-.025em;margin:0;line-height:1.3}
+.lead{font-size:15px;color:var(--text);margin:10px 0 22px}
+nav{gap:26px;border-bottom:1px solid var(--line);margin-bottom:24px;overflow-x:auto}
+button,a{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button{background:none;border:none;padding:0}
+.tabs{flex:none;padding:12px 2px;font-size:16px;font-weight:550;color:var(--text);border-bottom:3px solid transparent}
+.tabs[aria-selected=true]{color:var(--icon);border-color:var(--icon);font-weight:650}
+button:focus-visible,a:focus-visible{outline:3px solid var(--icon);outline-offset:-3px}
+article{background:var(--paper);display:grid;grid-template-columns:43% 57%;border:1px solid var(--line);border-radius:20px;overflow:hidden;min-height:492px;box-shadow:0 6px 24px #172d4a05}
+article[hidden]{display:none}
+section{padding:clamp(23px,2.6vw,36px);display:flex;flex-direction:column;align-items:flex-start}
+h2{font-size:25px;letter-spacing:-.02em;line-height:1.4;margin:0 0 20px;text-wrap:balance}
+ol{margin:0 0 19px;padding:0;list-style:none;counter-reset:step}
+li{counter-increment:step;position:relative;padding-left:34px;margin-bottom:19px;line-height:1.65;font-size:14px;color:var(--text)}
+li:last-child{margin:0}
+li:before{content:counter(step);position:absolute;left:0;top:1px;text-align:center;font:600 13px/24px -apple-system,sans-serif;border-radius:50%;width:24px;background:var(--soft);color:var(--icon)}
+li b{font-size:15px;display:block;margin-bottom:2px;color:var(--ink)}
+code{font:500 13px/1.5 ui-monospace,Menlo,monospace;color:var(--icon);white-space:normal;overflow-wrap:anywhere}
+.foot{margin-top:auto;gap:10px;align-items:start;flex-wrap:wrap;flex-direction:column;width:100%;padding-top:6px}
+.download{justify-content:center;background:#2563eb;color:white;font-size:14px;font-weight:550;text-decoration:none;gap:8px;padding:9px 15px;border-radius:9px;min-height:42px}
+.download:hover{background:#1d4ed8}.download:active{transform:scale(.98)}
+.download svg{width:17px;height:17px}
+aside{display:flex;justify-content:center;flex-direction:column;align-items:center;background:var(--soft);border-left:1px solid var(--line);padding:20px;gap:16px}
+.frame{flex:1;width:100%;display:grid;align-content:center;justify-items:center;position:relative}
+.frame img{max-width:100%;height:auto;max-height:411px;border-radius:10px;border:1px solid #d9e3ef;box-shadow:0 12px 35px #22335c17;display:block;margin:auto}
+.frame button{cursor:zoom-in;max-width:100%;padding:0;background:transparent}
+.options{display:flex;justify-content:center;gap:4px;flex-wrap:wrap;padding:3px;background:var(--paper);border:1px solid var(--line);border-radius:11px}
+.options button{padding:6px 13px;font-size:13px;border-radius:8px;white-space:nowrap;color:var(--text)}
+.options button[aria-pressed=true]{background:var(--soft);color:var(--icon);font-weight:600}
+footer{padding:20px 3px 0;display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap}
+dialog{padding:0;border:0;border-radius:16px;max-width:min(1060px,96vw);max-height:95dvh;background:var(--paper);color:var(--ink)}
+dialog img{display:block;height:auto;max-height:calc(95dvh - 52px);max-width:100%;object-fit:contain;margin:auto}
+dialog button{display:block;padding:9px 22px;color:var(--icon);font-weight:600;margin-left:auto}
+dialog::backdrop{background:#0f172ab3;backdrop-filter:blur(5px)}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0d1422;--ink:#e5edff;--text:#becbe0;--paper:#151f32;--line:#2c3c56;--soft:#1c2e4a;--muted:#aec1dc;--icon:#8bb6ff}}
+@media(max-width:830px){.page{padding-top:25px}article{grid-template-columns:1fr}aside{border:0;border-top:1px solid var(--line);padding:16px 11px;min-height:300px}section{padding:22px}nav{gap:18px;margin-bottom:16px}.frame img{max-height:370px}.tabs{font-size:14px}.keys{font-size:12px}.wordmark{font-size:21px}.wordmark img{width:26px;height:26px}.lead{font-size:14px;margin-bottom:12px}h2{font-size:21px}.options button{padding:5px 9px}.row{padding:14px 0}footer{gap:6px}}
+@media(prefers-reduced-motion:no-preference){article:not([hidden]) .frame img{animation:show .18s ease-out}@keyframes show{from{opacity:.25;transform:translateY(3px)}to{opacity:1;transform:none}}}
+</style>
+</head>
+<body>
+<header><div class="row">
+<div class="wordmark"><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MCA0MCI+PHJlY3Qgd2lkdGg9IjQwIiBoZWlnaHQ9IjQwIiByeD0iMTIiIGZpbGw9IiMyNTYzZWIiLz48cGF0aCBkPSJNMTEgMTFoMTN2MThIMTF6IiBmaWxsPSIjOTNjNWZkIiB0cmFuc2Zvcm09InJvdGF0ZSgtMTIgMTcgMjApIi8+PHBhdGggZD0iTTE3IDEwaDEydjE5SDE3eiIgZmlsbD0id2hpdGUiIHRyYW5zZm9ybT0icm90YXRlKDEwIDIzIDIwKSIvPjxwYXRoIGQ9Ik0yMCAxNWg2TTIwIDE5aDZNMjAgMjNoNCIgc3Ryb2tlPSIjMjU2M2ViIiBzdHJva2Utd2lkdGg9IjEuNiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+PC9zdmc+Cg==" alt=""><div>togedoc<span>.</span></div></div>
+<div class="keys">查找工具 <kbd>⌥ Option</kbd> + <kbd>/</kbd></div>
+</div></header>
+<main class="page">
+<h1>编辑器快速上手</h1>
+<p class="lead">选一个编辑器，下载示例后，在工作台点「导入文件」。示例使用虚构数据，可以放心改动。</p>
+<nav role="tablist" aria-label="选择编辑器"></nav>
+<div id="panels"></div>
+<footer><span>网页端与本地版均可使用。其他键盘可按 Alt + / 打开工具搜索。</span><span>Togedoc 1.2.0 · Harness 1.15.0</span></footer>
+</main>
+<dialog aria-label="放大操作示意图"><img alt=""><button>关闭</button></dialog>
+<script>
+const pictures={"finder": "images/finder.png", "gallery": "images/gallery.png", "mind": "images/mind.png", "outline": "images/outline.png", "picker": "images/picker.png", "report": "images/report.png", "sheet": "images/sheet.png", "slide": "images/slide.png", "tasks": "images/tasks.png", "transfer": "images/transfer.png"};
+const docs=["examples/读书周执行计划.json", "examples/渠道销售分析.xlsx", "examples/海岸书店半年回顾.pptx"];
+const demos=[
+ {label:"思维导图",title:"从项目大纲到任务清单",steps:[
+ ["批量添加主题","在「主题与分支」选「从大纲批量添加主题」。每行写一个主题，用缩进表示层级。行首写 <code>- [ ]</code> 创建任务，写 <code>- [x]</code> 标记完成。"],
+ ["调整分支，跟踪进度","用「分支整理」移动或复制整个分支。在「标记与关系」打开「任务清单」，勾选一条待办，查看完成进度。"],
+ ["把导图转成可编辑文件","选中一个分支，在「视图」打开「导出为 Office 文件」，选择 PPTX 演示文稿或 XLSX 清单。可限定当前分支，备注按需勾选。"]
+ ],sample:"读书周执行计划.json",note:"示例包含 4 个阶段、12 项任务，已完成 3 项。",shots:[["mind","时间轴"],["outline","粘贴大纲"],["tasks","任务清单"],["transfer","导出"]]},
+ {label:"表格",title:"按渠道和季度汇总销售额",steps:[
+ ["选中明细区域","在示例的「销售明细」中，拖选 <code>A1:C7</code>，或把这个范围输入公式栏左侧的地址框后按回车。底部可以看到求和与平均值。"],
+ ["生成交叉汇总","打开「数据分析」里的「分组汇总」。分组列选渠道，交叉列选季度，数值列选销售额。核对预览后创建新工作表。"],
+ ["核对数字，试用公式","源表的 <code>F5</code> 显示二季度环比增长 25%。选中 <code>F6</code> 可以查看多条件求和公式。汇总页只取生成时的可见数据，明细变化后可重新生成。"]
+ ],sample:"渠道销售分析.xlsx",note:"上半年销售额为 64,800 元，其中二季度为 36,000 元。",shots:[["report","分组汇总"],["sheet","区域与统计"]]},
+ {label:"演示文稿",title:"用模板排版，让目录能跳转",steps:[
+ ["插入模板或导入大纲","在「开始与节」选择「插入模板页」。也可以用「从大纲生成多页」，用 <code># 标题</code> 开始新的一页，后面的列表作为正文。"],
+ ["批量调整对象","按住 Shift 依次点击对象，在「对齐与分布」里对齐边缘或统一宽度。选中至少三个对象后可以设为等间距。在「动画」里可让对象依次淡入。"],
+ ["在目录中跳转","从示例第一页放映，选择章节标题即可跳转。制作自己的演示时，先排好顺序，再点「插入可跳转目录」，隐藏页会被跳过。"]
+ ],sample:"海岸书店半年回顾.pptx",note:"示例包含 1 页可跳转目录和 6 页可编辑版式。",shots:[["gallery","模板选择"],["slide","多选与对齐"]]},
+ {label:"查找工具",title:"按名称搜索，直接执行命令",steps:[
+ ["快速打开","在编辑区按 <kbd>Option</kbd> + <kbd>/</kbd>，或点工具分类左侧的「查找工具」。"],
+ ["输入功能名称","在导图中输入「导出」，在表格中输入「汇总」，在演示文稿中输入「对齐」。也能搜索工具分类名称。"],
+ ["定位并执行","用方向键选择，再按回车执行。灰色命令暂时不可用，可先选中合适的区域、对象或分支。按 Escape 可以退出查找。"]
+ ],note:"查找范围随当前编辑器和选中内容变化。",shots:[["finder","工具查找"],["picker","选择菜单"]]}
+];
+const nav=document.querySelector("nav"), panels=document.querySelector("#panels"),zoom=document.querySelector('dialog');
+const icon='<svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>';
+function useTab(i){
+  [...nav.children].forEach((b,n)=>{b.setAttribute("aria-selected",n===i);b.tabIndex=n===i?0:-1;panels.children[n].hidden=n!==i});
+}
+demos.forEach((item,i)=>{
+ const b=document.createElement("button");
+ b.className='tabs';b.id='t'+i;b.textContent=item.label;b.setAttribute('role','tab');b.setAttribute('aria-controls','p'+i);nav.append(b);
+ b.onclick=()=>useTab(i);
+ b.onkeydown=e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();let n=e.key==='Home'?0:e.key==='End'?demos.length-1:(i+(e.key==='ArrowRight'?1:-1)+demos.length)%demos.length;useTab(n);nav.children[n].focus()};
+ const card=document.createElement("article");
+ card.id='p'+i; card.setAttribute('role','tabpanel');card.setAttribute('aria-labelledby',b.id);panels.append(card);
+ card.innerHTML='<section><h2>'+item.title+'</h2><ol>'+item.steps.map(([title,text])=>'<li><b>'+title+'</b>'+text+'</li>').join('')+'</ol><div class="foot">'+(item.sample?'<a class="download" download="'+item.sample+'" href="'+docs[i]+'">'+icon+'下载'+item.sample+'</a>':'')+'<span>'+item.note+'</span></div></section><aside><div class="frame"><button aria-label="放大操作示意图"><img></button></div><div class="options"></div></aside>';
+ const img=card.querySelector("img"), options=card.querySelector('.options');
+ const pick=n=>{const [id,label]=item.shots[n];img.src=pictures[id];img.alt=item.label+' · '+label;[...options.children].forEach((choice,j)=>choice.setAttribute('aria-pressed',j===n));};
+ item.shots.forEach(([,label],n)=>{const choice=document.createElement('button');choice.textContent=label;choice.onclick=()=>pick(n);options.append(choice)});
+ pick(0);
+ card.querySelector('.frame button').onclick=()=>{zoom.querySelector('img').src=img.src;zoom.querySelector('img').alt=img.alt;zoom.showModal()};
+});
+useTab(0);
+zoom.onclick=()=>zoom.close();
+</script>
+</body>
+</html>

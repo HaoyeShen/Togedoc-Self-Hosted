@@ -10,11 +10,11 @@ export function sheetChartEditor(host, current, usedRange, save) {
   const panel = el('aside', 'sheet-chart-panel');
   panel.setAttribute('aria-label', '工作表图表');
   panel.hidden = true;
-  const toggle = iconAction('chart', '显示或隐藏工作表图表', () => {
+  const toggle = iconAction('chart-view', '显示或隐藏工作表图表', () => {
     panel.hidden = !panel.hidden;
     refresh();
   });
-  const create = iconAction('plus', '插入图表', () => edit());
+  const create = iconAction('chart-plus', '插入图表', () => edit());
 
   function edit(chart) {
     const sheet = current();
@@ -54,7 +54,7 @@ export function sheetChartEditor(host, current, usedRange, save) {
     const cards = charts.map(chart => {
       const card = el('article', 'sheet-chart-card');
       const heading = el('div', 'sheet-chart-head');
-      heading.append(el('strong', '', chart.title), iconAction('layout', '编辑图表 ' + chart.title, () => edit(chart)),
+      heading.append(el('strong', '', chart.title), iconAction('settings', '编辑图表 ' + chart.title, () => edit(chart)),
         iconAction('remove', '删除图表 ' + chart.title, () => {
           const sheet = current();
           sheet.charts = sheet.charts.filter(item => item.id !== chart.id);

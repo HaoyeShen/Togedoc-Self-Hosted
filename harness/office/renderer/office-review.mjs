@@ -16,11 +16,11 @@ export async function convertChinese(text, simplified) {
 
 export function conversionTools(change) {
   return [
-    iconAction('text', '简体转繁体', async () => {
+    iconAction('to-traditional', '简体转繁体', async () => {
       const fn = await getConverter(false);
       change(fn);
     }),
-    iconAction('text', '繁体转简体', async () => {
+    iconAction('to-simplified', '繁体转简体', async () => {
       const fn = await getConverter(true);
       change(fn);
     }),
@@ -80,7 +80,7 @@ export function compareFile(host, context, label, current, summarize, extensions
       dialog.showModal();
     } catch (error) { toast(error.message || '无法读取对比文件。'); }
   });
-  return [iconAction('split', label, () => input.click()), input];
+  return [iconAction('compare', label, () => input.click()), input];
 }
 
 export function agentTool(icon, label, prompt, context) {
