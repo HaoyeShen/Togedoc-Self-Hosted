@@ -1,6 +1,6 @@
 {
   "name": "togedoc-self-hosted",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Self-hosted collaborative documents with local accounts, a Python server and SQLite",
   "scripts": {
     "dev": "vite",

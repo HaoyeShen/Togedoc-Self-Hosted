@@ -4,11 +4,11 @@
 
 ## 选择安装包
 
-从[同一次发行](https://github.com/HaoyeShen/Togedoc-Self-Hosted/releases/tag/v1.1.0)获取安装包和 SHA256SUMS，先核对文件。请先保存所有文件、导出未同步内容并退出旧版。
+从[同一次发行](https://github.com/HaoyeShen/Togedoc-Self-Hosted/releases/tag/v1.1.1)获取安装包和 SHA256SUMS，先核对文件。请先保存所有文件、导出未同步内容并退出旧版。
 
 - 原版 `Togedoc Harness 1.14.0` 沿用原应用标识和本机资料库。macOS 双击通用 `.pkg`，Windows x64 运行 `.exe`。Windows 默认按当前用户安装。托管设备可用 `/S` 执行静默安装。升级不会把旧云端会话交给新服务器。
 - Debian / Ubuntu 桌面执行 `sudo apt install ./Togedoc-Harness-1.14.0-linux-x64.deb`。ARM64 设备换用 `linux-arm64.deb`。可从应用列表启动，或执行 `togedoc-harness`。桌面环境需具备相应系统库。无安全钥匙环时，登录信息只保留在内存中。
-- Community 1.1.0 适合需要与原版并存的电脑。macOS 挂载 `.dmg`，将应用拖入「应用程序」。Windows 可安装 `.exe` 或解压 `.zip` 后运行。该版本使用独立的应用标识、配置和 `togedoc-community:` 链接协议。
+- Community 1.1.1 适合需要与原版并存的电脑。macOS 挂载 `.dmg`，将应用拖入「应用程序」。Windows 可安装 `.exe` 或解压 `.zip` 后运行。该版本使用独立的应用标识、配置和 `togedoc-community:` 链接协议。
 
 ## 连接自己的组织
 
